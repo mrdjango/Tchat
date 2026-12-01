@@ -78,8 +78,9 @@ export interface PaletteEntry {
   /** Temporary catalog placeholders do not have a durable favorite identity. */
   favoritable?: boolean;
   onSelect: () => void;
-  /** Removes a persistent pin without changing the tool's active state. */
-  onUnpin?: () => void;
+  /** Stores the persistent pin without changing the tool's active state: the
+   *  palette row's toggle and the chip's remove button share this one writer. */
+  onPinChange?: (pinned: boolean) => void;
   /** Refinements of this tool, rendered as inline pills on the row while it is
    *  on. Not separately favouritable: they only exist within the parent. */
   modes?: PaletteMode[];
@@ -103,7 +104,7 @@ export interface PaletteEntry {
 }
 
 /** Accumulates skill pages so client-side search covers the full catalog. */
-function useAllSkills(enabled: boolean, openRevision: number): TSkillSummary[] {
+function useAllSkills(enabled: boolean, openRevision: number) {
   const { data, isError, fetchNextPage, hasNextPage, isFetchingNextPage, refetch } =
     useSkillsInfiniteQuery({ limit: 50 }, { enabled });
 
@@ -141,7 +142,7 @@ function useAllSkills(enabled: boolean, openRevision: number): TSkillSummary[] {
     }
   }, [enabled, hasNextPage, isFetchingNextPage, isError, fetchNextPage]);
 
-  return useMemo(() => {
+  const skills = useMemo(() => {
     if (!data?.pages) {
       return [];
     }
@@ -153,6 +154,7 @@ function useAllSkills(enabled: boolean, openRevision: number): TSkillSummary[] {
     }
     return all;
   }, [data?.pages]);
+  return { skills, retrySkills: enabled && isError ? refetch : undefined };
 }
 
 export default function usePaletteEntries({
@@ -180,7 +182,7 @@ export default function usePaletteEntries({
   /** Favorited `${itemType}:${itemId}` keys, so a name shared by several skill
    *  records is represented by the one the user starred. */
   favoriteKeys?: ReadonlySet<string>;
-}): PaletteEntry[] {
+}) {
   const localize = useLocalize();
   const context = useBadgeRowContext();
   const agentsMap = useAgentsMapContext();
@@ -273,7 +275,7 @@ export default function usePaletteEntries({
   /* A saved agent whose scope admits no skill renders no skill rows, so the
      catalog is not paged in for it. */
   const skillsListable = enabled && canUseSkills && skillsEnabled;
-  const allSkills = useAllSkills(
+  const { skills: allSkills, retrySkills } = useAllSkills(
     skillsListable && catalogEnabled && agentSkillIds?.length !== 0,
     catalogOpenRevision,
   );
@@ -294,7 +296,7 @@ export default function usePaletteEntries({
     [pendingManualSkills, setEphemeralAgent, setPendingManualSkills],
   );
 
-  return useMemo(() => {
+  const entries = useMemo(() => {
     const entries: PaletteEntry[] = [];
     if (!context || !enabled) {
       return entries;
@@ -319,7 +321,7 @@ export default function usePaletteEntries({
       active: boolean,
       pinned: boolean,
       onSelect: () => void,
-      onUnpin: () => void,
+      onPinChange: (pinned: boolean) => void,
       modes?: PaletteMode[],
       chipModes?: PaletteMode[],
       chipCompanions?: PaletteEntry[],
@@ -334,7 +336,7 @@ export default function usePaletteEntries({
         active,
         pinned,
         onSelect,
-        onUnpin,
+        onPinChange,
         modes,
         chipModes,
         chipCompanions,
@@ -357,7 +359,7 @@ export default function usePaletteEntries({
         webSearch.toggleState === true,
         webSearch.isPinned === true,
         () => webSearch.debouncedChange({ value: !webSearch.toggleState }),
-        () => webSearch.setIsPinned(false),
+        webSearch.setIsPinned,
         searchConfigurable && searchApiKeyForm != null
           ? [
               {
@@ -380,7 +382,7 @@ export default function usePaletteEntries({
         codeInterpreter.toggleState === true,
         codeInterpreter.isPinned === true,
         () => codeInterpreter.debouncedChange({ value: !codeInterpreter.toggleState }),
-        () => codeInterpreter.setIsPinned(false),
+        codeInterpreter.setIsPinned,
       );
     }
 
@@ -392,7 +394,7 @@ export default function usePaletteEntries({
         fileSearch.toggleState === true,
         fileSearch.isPinned === true,
         () => fileSearch.debouncedChange({ value: !fileSearch.toggleState }),
-        () => fileSearch.setIsPinned(false),
+        fileSearch.setIsPinned,
       );
     }
 
@@ -417,7 +419,7 @@ export default function usePaletteEntries({
         imageGen.isPinned === true,
         /* Turning it on selects the admin default; the chip switches models. */
         () => imageGen.debouncedChange({ value: imageGenOn ? false : true }),
-        () => imageGen.setIsPinned(false),
+        imageGen.setIsPinned,
         undefined,
         imageGenOn && specs.length > 1
           ? specs.map((spec) => ({
@@ -446,7 +448,7 @@ export default function usePaletteEntries({
         skills.toggleState === true,
         skills.isPinned === true,
         () => skills.debouncedChange({ value: !skills.toggleState }),
-        () => skills.setIsPinned(false),
+        skills.setIsPinned,
       );
     }
 
@@ -458,7 +460,7 @@ export default function usePaletteEntries({
         memory.toggleState === true,
         memory.isPinned === true,
         () => memory.debouncedChange({ value: !memory.toggleState }),
-        () => memory.setIsPinned(false),
+        memory.setIsPinned,
       );
     }
 
@@ -488,7 +490,7 @@ export default function usePaletteEntries({
         artifactsOn,
         artifacts.isPinned === true,
         () => artifacts.debouncedChange({ value: artifactsOn ? '' : ArtifactModes.DEFAULT }),
-        () => artifacts.setIsPinned(false),
+        artifacts.setIsPinned,
         artifactsOn
           ? [
               {
@@ -711,4 +713,5 @@ export default function usePaletteEntries({
     fileSearchEnabled,
     user?.id,
   ]);
+  return { entries, retrySkills };
 }

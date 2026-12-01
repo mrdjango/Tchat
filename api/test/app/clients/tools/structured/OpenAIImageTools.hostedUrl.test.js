@@ -83,7 +83,7 @@ describe('OpenAIImageTools - hosted image URLs', () => {
     const [message] = await generate();
 
     expect(getSpy).not.toHaveBeenCalled();
-    expect(message).toMatch(/No image data returned/);
+    expect(message).toMatch(/No image was returned/);
   });
 
   it('reports a failed download as missing image data', async () => {
@@ -92,7 +92,7 @@ describe('OpenAIImageTools - hosted image URLs', () => {
 
     const [message] = await generate();
 
-    expect(message).toMatch(/No image data returned/);
+    expect(message).toMatch(/No image was returned/);
   });
 
   it('uses b64_json directly when the upstream returns it', async () => {

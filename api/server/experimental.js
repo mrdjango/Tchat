@@ -59,6 +59,7 @@ const {
   configureAgentEventRuntime,
   GenerationJobManager,
   createAgentEventTerminalHandler,
+  createCompactionRetirement,
   startCodeEnvironmentLifecycleReconciler,
   waitForKeyvRedisClient,
   createCodeApiUploadRegistry,
@@ -70,6 +71,7 @@ const {
   createStartupReadiness,
   keyvRedisClient,
   ioredisClient,
+  createProductTrackingMiddleware,
 } = require('@librechat/api');
 const { connectDb, indexSync } = require('~/db');
 const initializeOAuthReconnectManager = require('./services/initializeOAuthReconnectManager');
@@ -99,10 +101,12 @@ const {
   initializeScheduleErasureSweep,
 } = require('./services/Schedules');
 const { configureSubagentTaskRouting } = require('./services/Endpoints/agents/subagentThreadStore');
+const { configureTitleStream } = require('./services/Endpoints/agents/titles');
 const { jwtLogin, ldapLogin, passportLogin } = require('~/strategies');
 const { updateInterfacePermissions: updateInterfacePerms } = require('@librechat/api');
 const {
   getRoleByName,
+  getPartitionRole,
   updateAccessPermissions,
   seedDatabase,
   initializeFavorites,
@@ -114,7 +118,7 @@ const { checkMigrations } = require('./services/start/migration');
 const initializeMCPs = require('./services/initializeMCPs');
 const configureSocialLogins = require('./socialLogins');
 const createSpaFallback = require('./utils/fallback');
-const { getAppConfig, loadCustomConfig } = require('./services/Config');
+const { attachAuditPolicy, getAppConfig, loadCustomConfig } = require('./services/Config');
 const staticCache = require('./utils/staticCache');
 const optionalJwtAuth = require('./middleware/optionalJwtAuth');
 const noIndex = require('./middleware/noIndex');
@@ -401,6 +405,7 @@ if (cluster.isMaster) {
   // The clustered entrypoint deliberately does not arm the v1 schedule engine,
   // but an already-fired scheduled generation can still reach HITL here. Settle
   // its durable run when the generic approval runtime expires it.
+  GenerationJobManager.setCompactionRetirement(createCompactionRetirement(agentEventMethods));
   GenerationJobManager.setApprovalExpiredHandler(recordExpiredScheduleApproval);
   GenerationJobManager.setAdmissionGuard(agentEventMethods.isAgentTriggerPrincipalActive);
   GenerationJobManager.setTerminalHostActionHandler(
@@ -486,19 +491,11 @@ if (cluster.isMaster) {
     /** Connect to MongoDB */
     await connectDb();
     logger.info(`Worker ${process.pid}: Connected to MongoDB`);
-    startCodeEnvironmentLifecycleReconciler({ mongoose });
 
     /** Background index sync (non-blocking) */
     indexSync().catch((err) => {
       logger.error(`[Worker ${process.pid}][indexSync] Background sync failed:`, err);
     });
-
-    // This entrypoint deliberately does not arm the schedule engine, but DELETE stays
-    // open — so soft-deleted rows still accrue with no reconciler to erase them. Start
-    // the erasure-ONLY sweep (Mongo is up, GenerationJobManager was initialized above):
-    // it never claims, fires, advances, or infers owner death from a process-local
-    // missing job, and its idempotent guard makes this safe once per worker.
-    initializeScheduleErasureSweep();
 
     app.disable('x-powered-by');
     app.set('trust proxy', trusted_proxy);
@@ -537,6 +534,15 @@ if (cluster.isMaster) {
     await initializeFavorites(await loadCustomConfig(false, { storageSelection: true }));
     registerShutdownTask('favorites persistence', closeFavorites, { priority: -100 });
     const appConfig = await getAppConfig({ baseOnly: true });
+    /** One ceiling for every idle recovery loop below; each keeps its own default while it is unset. */
+    const idleCeilingMs = appConfig?.endpoints?.agents?.eventDriven?.idlePolling?.maxIntervalMs;
+    startCodeEnvironmentLifecycleReconciler({ mongoose, idleCeilingMs });
+    // This entrypoint deliberately does not arm the schedule engine, but DELETE stays
+    // open, so soft-deleted rows still accrue with no reconciler to erase them. Start
+    // the erasure-ONLY sweep (Mongo is up, GenerationJobManager was initialized above):
+    // it never claims, fires, advances, or infers owner death from a process-local
+    // missing job, and its idempotent guard makes this safe once per worker.
+    initializeScheduleErasureSweep({ idleCeilingMs });
     registerShutdownTask(
       'role cache invalidation',
       await startRoleCacheInvalidation({
@@ -556,6 +562,7 @@ if (cluster.isMaster) {
     // Register configured tool-approval policy hooks (mirrors the standard startup path).
     // Honors the `enabled` kill switch; hooks are registered process-wide.
     await configureSubagentTaskRouting(appConfig?.endpoints?.agents?.subagentActivity);
+    configureTitleStream();
     registerBackgroundTaskShutdown({
       interruptGraceMs: appConfig?.endpoints?.agents?.backgroundTasks?.shutdownInterruptGraceMs,
       getBudgetMs: clusterShutdownBudgetMs,
@@ -573,6 +580,7 @@ if (cluster.isMaster) {
         getRoleByName,
         updateAccessPermissions,
         recordAuditEntry,
+        getPartitionRole,
       });
     });
 
@@ -646,6 +654,7 @@ if (cluster.isMaster) {
     app.use('/api', readiness.gate);
 
     /** Middleware */
+    app.use(createProductTrackingMiddleware(appConfig.config?.telemetry));
     app.use(requestContextMiddleware);
     app.use(noIndex);
     app.use(express.json({ limit: '3mb' }));
@@ -703,6 +712,7 @@ if (cluster.isMaster) {
 
     /** Routes */
     app.use('/oauth', preAuthTenantMiddleware, routes.oauth);
+    app.use('/api', attachAuditPolicy);
     app.use('/api/auth', preAuthTenantMiddleware, routes.auth);
     app.use('/api/insights', routes.insights);
     app.use('/api/admin', routes.adminAuth);
@@ -796,6 +806,7 @@ if (cluster.isMaster) {
           deadLetterRetentionDays:
             appConfig?.endpoints?.agents?.eventDriven?.deadLetterRetentionDays,
           idlePolling: appConfig?.endpoints?.agents?.eventDriven?.idlePolling,
+          idleCeilingMs,
         });
         await initializeChannelFeedback();
         registerShutdownTask('channel feedback export', stopChannelFeedback, { priority: 100 });

@@ -9,9 +9,11 @@ const {
   oaiToolkit,
   logAxiosError,
   formatToolError,
+  assertImagePrompt,
   extractBaseURL,
   brokerUserHeaders,
   getProxyDispatcher,
+  EMPTY_IMAGE_MESSAGE,
   applyAxiosProxyConfig,
   bindImageChoice,
   imageToolSchema,
@@ -189,9 +191,7 @@ function createOpenAIImageTools(fields = {}) {
       },
       runnableConfig,
     ) => {
-      if (!prompt) {
-        throw new Error('Missing required field: prompt');
-      }
+      assertImagePrompt(prompt);
       const clientConfig = { ...closureConfig };
       const proxyDispatcher = getProxyDispatcher();
       if (proxyDispatcher) {
@@ -269,9 +269,7 @@ function createOpenAIImageTools(fields = {}) {
       }
 
       if (!base64Image) {
-        return returnValue(
-          'No image data returned from OpenAI API. There may be a problem with the API or your configuration.',
-        );
+        return returnValue(EMPTY_IMAGE_MESSAGE);
       }
 
       const content = [
@@ -300,9 +298,7 @@ function createOpenAIImageTools(fields = {}) {
    */
   const imageEditTool = tool(
     async ({ prompt, image_ids, quality = 'auto', size = 'auto' }, runnableConfig) => {
-      if (!prompt) {
-        throw new Error('Missing required field: prompt');
-      }
+      assertImagePrompt(prompt);
 
       const clientConfig = { ...closureConfig };
       const proxyDispatcher = getProxyDispatcher();
@@ -432,17 +428,17 @@ function createOpenAIImageTools(fields = {}) {
         }
         const response = await axios.post('/images/edits', formData, axiosConfig);
 
-        if (!response.data || !response.data.data || !response.data.data.length) {
-          return returnValue(
-            'No image data returned from OpenAI API. There may be a problem with the API or your configuration.',
-          );
+        let base64Image;
+        try {
+          base64Image = await resolveImageBase64(response.data?.data?.[0], derivedSignal);
+        } catch (error) {
+          logAxiosError({
+            error,
+            message: '[image_edit_oai] Problem downloading the hosted image:',
+          });
         }
-
-        const base64Image = await resolveImageBase64(response.data.data[0], derivedSignal);
         if (!base64Image) {
-          return returnValue(
-            'No image data returned from OpenAI API. There may be a problem with the API or your configuration.',
-          );
+          return returnValue(EMPTY_IMAGE_MESSAGE);
         }
 
         const content = [
