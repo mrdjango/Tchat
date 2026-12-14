@@ -444,9 +444,9 @@ modelSpecs:
     # chat model gets a choice that would do nothing. Findings:
     #   - gpt-image-2 (served first by the CLIProxy relay, #224) ignores size
     #     and quality: every request came back ~1312x1199, quality low.
-    #   - gpt-image-2-h / 2.5 sunburst-h / flare-h honour any size up to
-    #     3840x2160 exactly; quality is ignored (always medium) and 2-h rejects
-    #     a transparent background.
+    #   - gpt-image-2.5 sunburst-h / flare-h honour any size up to
+    #     3840x2160 exactly; quality is ignored (always medium). gpt-image-2-h was
+    #     retired upstream and removed from this list on 2026-12-15.
     #   - gpt-image-2.5-c keeps the requested shape but caps the pixels
     #     (2048x1152 and 3840x2160 both return 1672x941), so 4K is not offered.
     #   - Gemini 3 Pro (all three) and 3.1 Flash (+ preview) do 1K/2K/4K; only
@@ -481,13 +481,6 @@ modelSpecs:
     # · Draft", removed 2026-09-29), which took 126 s in a direct test and held a
     # Tchat request for 10 min before LinkAPI answered 504. A chat that still
     # selects it falls back to the default entry.
-    - name: 'gpt-image-2-hd'
-      label: 'GPT Image 2 · HD'
-      description: 'Higher-detail GPT Image 2, flat price per image.'
-      model: 'gpt-image-2-h'
-      options:
-        sizes: ['1024x1024', '1536x1024', '1024x1536', '2048x1152', '1152x2048', '3840x2160', '2160x3840']
-
     - name: 'gpt-image-2-5'
       label: 'GPT Image 2.5'
       description: "OpenAI's GPT Image 2.5, flat price per image."
