@@ -41,7 +41,7 @@ function OwnerMarkComponent({ owner, size = 28, className }: OwnerMarkProps) {
       aria-hidden="true"
       style={{ width: size, height: size }}
       className={cn(
-        'inline-flex shrink-0 items-center justify-center rounded-lg border border-border-light bg-surface-primary text-text-primary',
+        'border-border-light bg-surface-primary text-text-primary inline-flex shrink-0 items-center justify-center rounded-lg border',
         className,
       )}
     >

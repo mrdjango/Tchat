@@ -78,10 +78,13 @@ const mockCreateShareContentPreflight = jest.fn((filters, options = {}) => {
 });
 
 jest.mock('@librechat/api', () => ({
+  ...jest.requireActual('../../../../packages/api/src/shared-links/publication'),
+  withConversationHistory: (_db, _user, _conversation, action) => action(async () => {}),
   createSharedFileResolver: jest.requireActual('../../../../packages/api/src/shared-links/files')
     .createSharedFileResolver,
+  createFileResponder: jest.requireActual('../../../../packages/api/src/files/serve')
+    .createFileResponder,
   prepareResultToolCallPreviews: (...args) => mockPrepareResultToolCallPreviews(...args),
-  resolveDownloadPath: (file) => file.storageKey || file.filepath,
   assertModelBoundContent: (...args) => mockAssertModelBoundContent(...args),
   assertSharedFileMetadataAllowed: (...args) => mockAssertSharedFileMetadataAllowed(...args),
   createShareContentPreflight: (...args) => mockCreateShareContentPreflight(...args),
@@ -102,8 +105,6 @@ jest.mock('@librechat/api', () => ({
      to be wired to them, so they stand in as doubles here. */
   parseSharedLinksPageSize: (...args) => mockParseSharedLinksPageSize(...args),
   isValidSharedLinksCursor: (...args) => mockIsValidSharedLinksCursor(...args),
-  buildShareFileEtag: (file) =>
-    `"share-${file.file_id}-${file.previewRevision ?? 0}-${file.bytes ?? 0}-${file.filepath ?? ''}"`,
   MAX_SHARED_LINK_SEARCH_LENGTH: 256,
   createSharedLangfuseSessionResolver: jest.fn(
     () =>
@@ -804,6 +805,7 @@ describe('share routes', () => {
       'user-123',
       true,
       new Date('2030-01-01T00:00:00.000Z'),
+      expect.any(Function),
     );
     expect(mockSharedLinksAccess).toHaveBeenCalled();
   });
@@ -1263,7 +1265,7 @@ describe('share routes', () => {
       undefined,
       true,
       undefined,
-      undefined,
+      expect.any(Function),
     );
     expect(mockUpdateSharedLinkPermissionsExpiration).not.toHaveBeenCalled();
   });

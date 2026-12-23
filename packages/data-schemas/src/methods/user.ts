@@ -1,4 +1,4 @@
-import mongoose, { FilterQuery } from 'mongoose';
+import mongoose, { QueryFilter } from 'mongoose';
 import { AUTH_USER_DOC_MAX_AGE_MS } from 'librechat-data-provider';
 import type {
   ChannelStorageConfig,
@@ -69,18 +69,21 @@ export function createUserMethods(
     userId: string,
   ) => Promise<{ _id: string; tenantId?: string; role?: string; termsAccepted?: boolean } | null>;
   findUser: (
-    searchCriteria: FilterQuery<IUser>,
+    searchCriteria: QueryFilter<IUser>,
     fieldsToSelect?: string | string[] | null,
   ) => Promise<IUser | null>;
   findUsers: (
-    searchCriteria: FilterQuery<IUser>,
+    searchCriteria: QueryFilter<IUser>,
     fieldsToSelect?: string | string[] | null,
     options?: { limit?: number; offset?: number; sort?: Record<string, 1 | -1> },
   ) => Promise<IUser[]>;
   findOwnerContactUsers: (
     ownerIds: string[],
   ) => Promise<Array<Pick<IUser, '_id' | 'name' | 'username'>>>;
-  countUsers: (filter?: FilterQuery<IUser>) => Promise<number>;
+  /** Users' display names (name, else username) by id; an id that is not a user is left out. */
+  getUserNames: (ids: string[]) => Promise<Map<string, string>>;
+  countUsers: (filter?: QueryFilter<IUser>) => Promise<number>;
+  countUsersForBootstrap: () => Promise<number>;
   createUser: (
     data: CreateUserRequest,
     balanceConfig?: BalanceConfig,
@@ -94,8 +97,13 @@ export function createUserMethods(
   updateUser: (
     userId: string,
     updateData: Partial<IUser>,
-    expectedState?: FilterQuery<IUser>,
+    expectedState?: QueryFilter<IUser>,
     options?: { preserveExpiresAt?: boolean },
+  ) => Promise<IUser | null>;
+  updateProviderUser: (
+    userId: string,
+    data: Partial<IUser>,
+    guard?: QueryFilter<IUser>,
   ) => Promise<IUser | null>;
   awaitAuthUserDocEviction: (userId: string) => Promise<void>;
   consumeBackupCode: (userId: string, codeHash: string) => Promise<boolean>;
@@ -169,7 +177,7 @@ export function createUserMethods(
       skillStates?: Record<string, boolean>;
       createdAt?: Date;
       updatedAt?: Date;
-      idOnTheSource?: string;
+      idOnTheSource?: string | null;
       tenantId?: string;
       federatedTokens?: import('~/types').OIDCTokens;
       openidTokens?: import('~/types').OIDCTokens;
@@ -232,7 +240,7 @@ export function createUserMethods(
    * Normalizes email fields in search criteria to lowercase and trimmed.
    * Handles both direct email fields and $or arrays containing email conditions.
    */
-  function normalizeEmailInCriteria<T extends FilterQuery<IUser>>(criteria: T): T {
+  function normalizeEmailInCriteria<T extends QueryFilter<IUser>>(criteria: T): T {
     const normalized = { ...criteria };
     if (typeof normalized.email === 'string') {
       normalized.email = normalized.email.trim().toLowerCase();
@@ -253,7 +261,7 @@ export function createUserMethods(
    * Email fields in searchCriteria are automatically normalized to lowercase for case-insensitive matching.
    */
   async function findUser(
-    searchCriteria: FilterQuery<IUser>,
+    searchCriteria: QueryFilter<IUser>,
     fieldsToSelect?: string | string[] | null,
   ): Promise<IUser | null> {
     const User = mongoose.models.User as mongoose.Model<IUser>;
@@ -266,7 +274,7 @@ export function createUserMethods(
   }
 
   async function findUsers(
-    searchCriteria: FilterQuery<IUser>,
+    searchCriteria: QueryFilter<IUser>,
     fieldsToSelect?: string | string[] | null,
     options?: { limit?: number; offset?: number; sort?: Record<string, 1 | -1> },
   ): Promise<IUser[]> {
@@ -304,9 +312,14 @@ export function createUserMethods(
   /**
    * Count the number of user documents in the collection based on the provided filter.
    */
-  async function countUsers(filter: FilterQuery<IUser> = {}): Promise<number> {
+  async function countUsers(filter: QueryFilter<IUser> = {}): Promise<number> {
     const User = mongoose.models.User;
     return await User.countDocuments(filter);
+  }
+
+  /** Read from the writer so a replica lag cannot recreate the first-user window. */
+  async function countUsersForBootstrap(): Promise<number> {
+    return await mongoose.models.User.countDocuments({}).read('primary');
   }
 
   /**
@@ -358,7 +371,7 @@ export function createUserMethods(
     await Balance.findOneAndUpdate(
       { _id: userId },
       { $setOnInsert: { ...initial, user: userId } },
-      { upsert: true, new: true },
+      { upsert: true, returnDocument: 'after' },
     ).lean();
   }
 
@@ -457,7 +470,7 @@ export function createUserMethods(
   async function updateUser(
     userId: string,
     updateData: Partial<IUser>,
-    expectedState: FilterQuery<IUser> = {},
+    expectedState: QueryFilter<IUser> = {},
     options: { preserveExpiresAt?: boolean } = {},
   ): Promise<IUser | null> {
     const User = mongoose.models.User;
@@ -472,11 +485,11 @@ export function createUserMethods(
       { ...expectedState, _id: userId },
       updateOperation,
       {
-        new: true,
+        returnDocument: 'after',
         runValidators: true,
       },
     ).lean<IUser>();
-    await invalidateAuthUserDocCache(userId);
+    if (updated) await invalidateAuthUserDocCache(userId);
     return updated;
   }
 
@@ -490,12 +503,12 @@ export function createUserMethods(
     userId: string,
     favorites: NonNullable<IUser['favorites']>,
     updateOperation: Record<string, unknown>,
-    expectedState: FilterQuery<IUser>,
+    expectedState: QueryFilter<IUser>,
   ): Promise<IUser | null> {
     const User = mongoose.models.User as mongoose.Model<IUser>;
     const after = favoritedAgentIds(User.castObject({ favorites }).favorites);
     const before = await User.findOneAndUpdate({ ...expectedState, _id: userId }, updateOperation, {
-      new: false,
+      returnDocument: 'before',
       runValidators: true,
       projection: { favorites: 1, tenantId: 1 },
     }).lean<Pick<IUser, 'favorites' | 'tenantId'>>();
@@ -543,29 +556,39 @@ export function createUserMethods(
     return true;
   }
 
+  /** Both branches keep the provider identity guard, including when an edit races login. */
+  async function updateProviderUser(
+    userId: string,
+    data: Partial<IUser>,
+    guard: QueryFilter<IUser> = {},
+  ) {
+    if (data.name === undefined) {
+      return updateUser(userId, data, guard);
+    }
+    if (!data.nameUserSet) {
+      const synced = await updateUser(userId, data, { ...guard, nameUserSet: { $ne: true } });
+      if (synced) return synced;
+    }
+    const fields = { ...data };
+    delete fields.name;
+    delete fields.nameUserSet;
+    return updateUser(userId, fields, { ...guard, nameUserSet: true });
+  }
+
   /** Atomically updates a SAML user only when the incoming identity can claim the document. */
   async function claimSamlIdentity(
     userId: string,
     samlId: string,
     profileData: Pick<Partial<IUser>, 'username' | 'name'>,
   ): Promise<IUser | null> {
-    const User = mongoose.models.User;
-    const updated = await User.findOneAndUpdate(
+    return updateProviderUser(
+      userId,
+      { ...profileData, samlId },
       {
-        _id: userId,
         provider: 'saml',
         $or: [{ samlId }, { samlId: { $exists: false } }, { samlId: null }, { samlId: '' }],
       },
-      {
-        $set: { ...profileData, samlId },
-        $unset: { expiresAt: '' },
-      },
-      { new: true, runValidators: true },
-    ).lean<IUser>();
-    if (updated) {
-      await invalidateAuthUserDocCache(userId);
-    }
-    return updated;
+    );
   }
 
   /**
@@ -588,7 +611,7 @@ export function createUserMethods(
         ...guard,
       },
       { $set: updateData, $unset: { expiresAt: '' } },
-      { new: true, runValidators: true },
+      { returnDocument: 'after', runValidators: true },
     )
       .select(TWO_FACTOR_ENROLLMENT_PROJECTION)
       .lean<IUser>();
@@ -661,7 +684,7 @@ export function createUserMethods(
           $set: { termsAccepted: true, termsAcceptedAt: new Date() },
           $unset: { termsAcceptedSource: 1 },
         },
-        { new: true, runValidators: true },
+        { returnDocument: 'after', runValidators: true },
       ).lean<IUser>();
       if (firstAcceptance) {
         await invalidateAuthUserDocCache(userId);
@@ -670,7 +693,7 @@ export function createUserMethods(
       const reacceptance = await User.findOneAndUpdate(
         { _id: userId, termsAcceptedAt: { $ne: null } },
         { $set: { termsAccepted: true } },
-        { new: true, runValidators: true },
+        { returnDocument: 'after', runValidators: true },
       ).lean<IUser>();
       if (reacceptance) {
         await invalidateAuthUserDocCache(userId);
@@ -1041,7 +1064,7 @@ export function createUserMethods(
     };
 
     const updated = await User.findByIdAndUpdate(userId, updateOperation, {
-      new: true,
+      returnDocument: 'after',
       runValidators: true,
     }).lean<IUser>();
     if (updated) {
@@ -1058,7 +1081,7 @@ export function createUserMethods(
     const updated = await User.findByIdAndUpdate(
       userId,
       { $set: { 'personalization.statefulCodeEnvironment': environment } },
-      { new: true, runValidators: true },
+      { returnDocument: 'after', runValidators: true },
     ).lean<IUser>();
     if (updated) {
       await invalidateAuthUserDocCache(userId);
@@ -1131,7 +1154,7 @@ export function createUserMethods(
       skillStates?: Record<string, boolean>;
       createdAt?: Date;
       updatedAt?: Date;
-      idOnTheSource?: string;
+      idOnTheSource?: string | null;
       tenantId?: string;
       federatedTokens?: import('~/types').OIDCTokens;
       openidTokens?: import('~/types').OIDCTokens;
@@ -1214,7 +1237,7 @@ export function createUserMethods(
     const updated = await User.findByIdAndUpdate(
       userId,
       { ...arrayOperation, $unset: { expiresAt: '' } },
-      { new: true, runValidators: true },
+      { returnDocument: 'after', runValidators: true },
     ).lean<IUser>();
     await invalidateAuthUserDocCache(userId);
     return updated;
@@ -1236,17 +1259,35 @@ export function createUserMethods(
       : null;
   }
 
+  async function getUserNames(ids: string[]): Promise<Map<string, string>> {
+    const valid = [...new Set(ids)].filter((id) => mongoose.Types.ObjectId.isValid(id));
+    if (valid.length === 0) return new Map();
+    const User = mongoose.models.User as mongoose.Model<IUser>;
+    const users = await User.find({ _id: { $in: valid } }, { name: 1, username: 1 }).lean<
+      Array<Pick<IUser, '_id' | 'name' | 'username'>>
+    >();
+    const names = new Map<string, string>();
+    for (const user of users) {
+      const name = user.name || user.username;
+      if (name) names.set(String(user._id), name);
+    }
+    return names;
+  }
+
   return {
+    getUserNames,
     findScheduleOwner,
     findUser,
     findUsers,
     findOwnerContactUsers,
     countUsers,
+    countUsersForBootstrap,
     createUser,
     createUserIfAbsent,
     updateUser,
     awaitAuthUserDocEviction,
     consumeBackupCode,
+    updateProviderUser,
     claimSamlIdentity,
     updateTwoFactorEnrollment,
     acceptTerms,

@@ -17,7 +17,7 @@ const { filterFilesByAgentAccess } = require('~/server/services/Files/permission
 const { getMCPServerTools, isUnmodifiedAppMCPServer } = require('~/server/services/Config');
 const { getAccessibleMcpServerNames, getAccessibleMCPServers } = require('~/server/services/MCP');
 const { isFatalAgentInitializationError } = require('~/server/services/ToolService');
-const { getSkillDbMethods, canAuthorSkillFiles } = require('./skillDeps');
+const { getSkillDbMethods, canAuthorSkillFiles, getSkillToolDeps } = require('./skillDeps');
 const db = require('~/models');
 
 const loadAddedAgent = (params) =>
@@ -44,10 +44,9 @@ const loadAddedAgent = (params) =>
  *
  * @param {Object} params
  * @param {import('express').Request} params.req
- * @param {import('express').Response} params.res
  * @param {Object} params.endpointOption - The endpoint option containing addedConvo
  * @param {Function} params.getEndpointModels - Loads the model catalog entry for an endpoint
- * @param {Function} params.logViolation - Function to log violations
+ * @param {import('@librechat/api').ReportViolation} [params.reportViolation] - Records a violation against the caller
  * @param {Function} params.loadTools - Function to load agent tools
  * @param {Array} params.requestFiles - Request files
  * @param {string} params.conversationId - The conversation ID
@@ -81,10 +80,9 @@ const loadAddedAgent = (params) =>
  */
 const processAddedConvo = async ({
   req,
-  res,
   endpointOption,
   getEndpointModels,
-  logViolation,
+  reportViolation,
   loadTools,
   requestFiles,
   conversationId,
@@ -106,6 +104,7 @@ const processAddedConvo = async ({
   fileSearchAvailable,
   resolveLinkedInstructions,
   recordLinkedPromptUsage,
+  turnUsage,
   backgroundToolsAvailable,
   toolIntentsAvailable,
   statefulSessionsAvailable,
@@ -131,10 +130,9 @@ const processAddedConvo = async ({
     }
 
     const addedValidation = await validateAgentModel({
-      req,
-      res,
+      config: req.config,
       getEndpointModels,
-      logViolation,
+      reportViolation,
       agent: addedAgent,
     });
 
@@ -200,7 +198,6 @@ const processAddedConvo = async ({
     const addedConfig = await initializeAgent(
       {
         req,
-        res,
         loadTools,
         requestFiles,
         conversationId,
@@ -240,12 +237,14 @@ const processAddedConvo = async ({
         getConvoFiles: db.getConvoFiles,
         getConvoExcludedFiles: db.getConvoExcludedFiles,
         getAccessibleMcpServerNames,
-        updateFilesUsage: db.updateFilesUsage,
+        turnUsage,
+        recordFilesUsage: db.recordFilesUsage,
         getUserCodeFiles: db.getUserCodeFiles,
         getUserKeyValues: db.getUserKeyValues,
         getToolFilesByIds: db.getToolFilesByIds,
         getCodeGeneratedFiles: db.getCodeGeneratedFiles,
         filterFilesByAgentAccess,
+        uploadRegistry: getSkillToolDeps?.()?.uploadRegistry,
         listSkillsByAccess: skillDbMethods.listSkillsByAccess,
         listAlwaysApplySkills: skillDbMethods.listAlwaysApplySkills,
         getSkillByName: skillDbMethods.getSkillByName,

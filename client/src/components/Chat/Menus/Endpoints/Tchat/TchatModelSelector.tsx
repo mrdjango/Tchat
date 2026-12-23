@@ -3,7 +3,11 @@ import * as Ariakit from '@ariakit/react';
 import { useNavigate } from 'react-router-dom';
 import { TooltipAnchor, useToastContext } from '@librechat/client';
 import { Bot, Check, ChevronDown, ImageIcon, LayoutGrid, Pin, PinOff, Search } from 'lucide-react';
-import { getConfigDefaults, isAgentsEndpoint, isAssistantsEndpoint } from 'librechat-data-provider';
+import {
+  getConfigDefaults,
+  isAgentsEndpoint,
+  resolveLocalizedString,
+} from 'librechat-data-provider';
 import type { TImageSpec, TModelSpec } from 'librechat-data-provider';
 import type { Endpoint, ModelSelectorProps } from '~/common';
 import type { ImageGenChoice } from './useImageGenChoice';
@@ -14,6 +18,7 @@ import { useShortcutAriaKey, useShortcutHint } from '~/hooks/useKeyboardShortcut
 import { ModelSelectorChatProvider } from '../ModelSelectorChatContext';
 import useRepairImageModelChat from './useRepairImageModelChat';
 import { useImageGenAvailable } from '~/hooks/Plugins';
+import { useLocale } from '~/Providers/LocaleContext';
 import { getSpecAgentAvatarURL, cn } from '~/utils';
 import { useFavorites, useLocalize } from '~/hooks';
 import useImageGenChoice from './useImageGenChoice';
@@ -59,9 +64,6 @@ interface Current {
   /** Rail entry that owns the current selection. */
   groupId?: string;
 }
-
-const isAgentLike = (value?: string | null) =>
-  isAgentsEndpoint(value) || isAssistantsEndpoint(value);
 
 function EndpointArt({ endpoint, id, size }: { endpoint: Endpoint; id?: string; size: number }) {
   const avatar = id ? endpoint.modelIcons?.[id] : undefined;
@@ -145,8 +147,15 @@ function useGroups({ imageSpecs, catalog, imageGenAvailable, imageGen }: GroupSo
     isFavoriteSpec,
     toggleFavoriteSpec,
   } = useFavorites();
+  const lang = useLocale();
 
   return useMemo(() => {
+    const specLabel = (spec: TModelSpec) =>
+      resolveLocalizedString(spec.label, lang, spec.name) || spec.name;
+    const specDescription = (spec: TModelSpec) =>
+      spec.description != null
+        ? resolveLocalizedString(spec.description, lang, '') || undefined
+        : undefined;
     const endpoints = mappedEndpoints ?? [];
     const { endpoint: selEndpoint, model: selModel, modelSpec: selSpec } = selectedValues;
     const ownerGroups = buildOwnerGroups(endpoints, catalog.isChatModel);
@@ -157,7 +166,9 @@ function useGroups({ imageSpecs, catalog, imageGenAvailable, imageGen }: GroupSo
     /** A spec that only names an endpoint and a listed model is that model's row; the rest stay presets. */
     const presets = (modelSpecs ?? []).filter(
       (spec) =>
-        isAgentLike(spec.preset?.endpoint) || !spec.preset?.model || !listed.has(spec.preset.model),
+        isAgentsEndpoint(spec.preset?.endpoint) ||
+        !spec.preset?.model ||
+        !listed.has(spec.preset.model),
     );
     if (presets.length > 0) {
       groups.push({
@@ -166,14 +177,14 @@ function useGroups({ imageSpecs, catalog, imageGenAvailable, imageGen }: GroupSo
         mark: <SpecArt spec={presets[0]} size={20} />,
         rows: presets.map((spec) => ({
           key: `spec::${spec.name}`,
-          label: spec.label || spec.name,
-          detail: spec.description,
+          label: specLabel(spec),
+          detail: specDescription(spec),
           mark: <SpecArt spec={spec} size={28} />,
           selected: selSpec === spec.name,
           onSelect: () => handleSelectSpec(spec),
           pinned: isFavoriteSpec(spec.name),
           onTogglePin: () => toggleFavoriteSpec(spec.name),
-          searchText: [spec.label, spec.name, spec.description].join(' ').toLowerCase(),
+          searchText: [specLabel(spec), spec.name, specDescription(spec)].join(' ').toLowerCase(),
         })),
       });
     }
@@ -188,7 +199,7 @@ function useGroups({ imageSpecs, catalog, imageGenAvailable, imageGen }: GroupSo
           key: model.key,
           label: model.label,
           detail: model.modelId,
-          selected: !isAgentLike(selEndpoint) && selModel === model.modelId,
+          selected: !isAgentsEndpoint(selEndpoint) && selModel === model.modelId,
           free: catalog.isFree(model.modelId),
           onSelect: () => handleSelectModel(model.endpoint, model.modelId),
           pinned: isFavoriteModel(model.modelId, model.endpoint.value),
@@ -254,10 +265,9 @@ function useGroups({ imageSpecs, catalog, imageGenAvailable, imageGen }: GroupSo
     }
 
     for (const endpoint of endpoints) {
-      if (!isAgentLike(endpoint.value)) {
+      if (!isAgentsEndpoint(endpoint.value)) {
         continue;
       }
-      const isAgents = isAgentsEndpoint(endpoint.value);
       const ids = (endpoint.models ?? []).map((m) => m.name);
       if (ids.length === 0 && endpoint.showMarketplace !== true) {
         continue;
@@ -268,19 +278,15 @@ function useGroups({ imageSpecs, catalog, imageGenAvailable, imageGen }: GroupSo
         mark: <EndpointArt endpoint={endpoint} size={20} />,
         marketplace: endpoint.showMarketplace === true,
         rows: ids.map((id) => {
-          const name =
-            endpoint.agentNames?.[id] ??
-            endpoint.assistantNames?.[id] ??
-            agentsMap?.[id]?.name ??
-            id;
+          const name = endpoint.agentNames?.[id] ?? agentsMap?.[id]?.name ?? id;
           return {
             key: `${endpoint.value}::${id}`,
             label: name,
             mark: <EndpointArt endpoint={endpoint} id={id} size={28} />,
             selected: selEndpoint === endpoint.value && selModel === id,
             onSelect: () => handleSelectModel(endpoint, id),
-            pinned: isAgents ? isFavoriteAgent(id) : undefined,
-            onTogglePin: isAgents ? () => toggleFavoriteAgent(id) : undefined,
+            pinned: isFavoriteAgent(id),
+            onTogglePin: () => toggleFavoriteAgent(id),
             searchText: [name, endpoint.label].join(' ').toLowerCase(),
           };
         }),
@@ -289,13 +295,9 @@ function useGroups({ imageSpecs, catalog, imageGenAvailable, imageGen }: GroupSo
 
     let current: Current | null = null;
     const selectedEndpoint = endpoints.find((e) => e.value === selEndpoint);
-    if (selEndpoint && isAgentLike(selEndpoint) && selModel && selectedEndpoint) {
+    if (selEndpoint && isAgentsEndpoint(selEndpoint) && selModel && selectedEndpoint) {
       current = {
-        label:
-          selectedEndpoint.agentNames?.[selModel] ??
-          selectedEndpoint.assistantNames?.[selModel] ??
-          agentsMap?.[selModel]?.name ??
-          selModel,
+        label: selectedEndpoint.agentNames?.[selModel] ?? agentsMap?.[selModel]?.name ?? selModel,
         caption: selectedEndpoint.label,
         mark: <EndpointArt endpoint={selectedEndpoint} id={selModel} size={24} />,
         groupId: `endpoint::${selEndpoint}`,
@@ -314,7 +316,7 @@ function useGroups({ imageSpecs, catalog, imageGenAvailable, imageGen }: GroupSo
       const spec = (modelSpecs ?? []).find((s) => s.name === selSpec);
       if (spec) {
         current = {
-          label: spec.label || spec.name,
+          label: specLabel(spec),
           mark: <SpecArt spec={spec} size={24} />,
           groupId: 'presets',
         };
@@ -323,6 +325,7 @@ function useGroups({ imageSpecs, catalog, imageGenAvailable, imageGen }: GroupSo
 
     return { groups, current, image };
   }, [
+    lang,
     localize,
     agentsMap,
     modelSpecs,

@@ -1,4 +1,4 @@
-import { ProviderId, isAgentsEndpoint, isAssistantsEndpoint } from 'librechat-data-provider';
+import { ProviderId, isAgentsEndpoint } from 'librechat-data-provider';
 import type { Endpoint } from '~/common';
 
 /**
@@ -161,9 +161,7 @@ export interface OwnerGroup {
 }
 
 function isModelEndpoint(endpoint: Endpoint): boolean {
-  return (
-    endpoint.hasModels && !isAgentsEndpoint(endpoint.value) && !isAssistantsEndpoint(endpoint.value)
-  );
+  return endpoint.hasModels && !isAgentsEndpoint(endpoint.value);
 }
 
 /**

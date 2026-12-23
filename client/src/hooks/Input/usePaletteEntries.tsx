@@ -36,9 +36,13 @@ import {
   useSkillActiveState,
   useImageGenAvailable,
 } from '~/hooks';
+import {
+  getStatusColor,
+  getMCPServerAction,
+  getMCPStatusLabelKey,
+} from '~/components/MCP/mcpServerUtils';
 import { imageOptionChips } from '~/components/Chat/Menus/Endpoints/Tchat/imageOptionChips';
 import { imageChoicesAtom } from '~/components/Chat/Menus/Endpoints/Tchat/imageOptions';
-import { getStatusColor, getMCPStatusLabelKey } from '~/components/MCP/mcpServerUtils';
 import { filterSkillsForPopover } from '~/components/Chat/Input/SkillsCommand';
 import { useSkillsInfiniteQuery, useGetStartupConfig } from '~/data-provider';
 import { useAgentsMapContext, useBadgeRowContext } from '~/Providers';
@@ -389,7 +393,7 @@ export default function usePaletteEntries({
     if (toolsEnabled && canUseFileSearch && fileSearchEnabled) {
       pushTool(
         'file_search',
-        localize('com_assistants_file_search'),
+        localize('com_ui_tool_name_file_search'),
         <FolderSearch className="icon-md" aria-hidden="true" />,
         fileSearch.toggleState === true,
         fileSearch.isPinned === true,
@@ -622,10 +626,11 @@ export default function usePaletteEntries({
           }
           toggleServerSelection?.(server.serverName);
         };
-        /* A ready server keeps its per-user variables editable: the
-           palette row carries the Configure action the replaced menu had. */
+        /* Per-user variables stay editable in every settled state: a selected server
+           that rejects its saved credentials can only be deselected by the row itself. */
         const getServerModes = (): PaletteMode[] | undefined => {
-          if (statusProps?.isInitializing === true && statusProps.canCancel === true) {
+          const action = statusProps && getMCPServerAction(statusProps);
+          if (action === 'cancel') {
             return [
               {
                 id: 'cancel',
@@ -636,7 +641,7 @@ export default function usePaletteEntries({
               },
             ];
           }
-          if (statusProps?.hasCustomUserVars === true && canUse) {
+          if (action === 'configure') {
             return [
               {
                 id: 'configure',
