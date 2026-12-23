@@ -19,7 +19,7 @@ const governed: Record<string, Partial<Record<keyof TImageChoice, keyof TImageOp
 /** Arguments a spec with `options` can never pass on: no model it lists honours them. */
 const ungoverned: Record<string, string[]> = {
   [oaiToolkit.image_gen_oai.name]: ['quality', 'background'],
-  [oaiToolkit.image_edit_oai.name]: ['quality'],
+  [oaiToolkit.image_edit_oai.name]: ['quality', 'background'],
   [geminiToolkit.gemini_image_gen.name]: [],
 };
 

@@ -28,6 +28,9 @@ import {
   getConfigEntryIdentity,
   unsetConfigPaths,
   getConfigRevision,
+  parseConfigRevision,
+  getPlatformSectionFingerprint,
+  verifiedPlatformSections,
   isConfigEntryError,
   isConfigRecordPath,
   pruneEmptyAncestors,
@@ -63,6 +66,7 @@ import {
   MAX_CONFIG_PATH_DEPTH,
   getDefaultConfigPriority,
   BASE_CONFIG_PRINCIPAL_ID,
+  SystemCapabilities,
   isConfigRevisionConflict,
   ConfigRevisionConflictError,
   isConfigOverrideStateEmpty,
@@ -965,7 +969,11 @@ export interface AdminConfigDeps {
     user: CapabilityUser,
     sections: ConfigSection[],
   ) => Promise<{ broad: boolean; sections: Set<string> }>;
-  hasCapability?: (user: CapabilityUser, capability: SystemCapability) => Promise<boolean>;
+  hasCapability?: (
+    user: CapabilityUser,
+    capability: SystemCapability,
+    options?: { platformOnly?: boolean },
+  ) => Promise<boolean>;
   getAppConfig?: (options?: {
     role?: string;
     userId?: string;
@@ -982,6 +990,11 @@ export interface AdminConfigDeps {
    * a failure, so the route can answer for it.
    */
   reloadConfigCaches?: (tenantId?: string) => Promise<ConfigReloadReport>;
+  /**
+   * Applies the reloaded librechat.yaml's `interface` permissions to the base roles, by the rule
+   * startup applies them (`createInterfacePermissionSync`). Runs after a reload whose file loaded.
+   */
+  syncInterfacePermissions?: () => Promise<void>;
   /** Optional audit emission for override mutations; fail-open unless `auditFailClosed`. */
   recordAuditEntry?: RecordAuditEntry;
   /** When true, a failed audit write surfaces as a 5xx after the mutation has
@@ -999,8 +1012,7 @@ export interface AdminConfigDeps {
    */
   overrideEnvAllowlist?: string;
   /**
-   * Whether the app config service derives Azure groups, Vertex AI and the Azure Assistants
-   * endpoint from overrides again (`CONFIG_REDERIVE_ENDPOINTS`): `GET /meta` reports it as
+   * Whether the app config service derives Azure groups and Vertex AI from overrides again (`CONFIG_REDERIVE_ENDPOINTS`): `GET /meta` reports it as
    * `features.endpointRederive`, and write responses judge what a write drops by the same merge.
    */
   rederiveEndpoints?: boolean;
@@ -1201,6 +1213,7 @@ export function redactConfigForResponse(config: ConfigRecord): ConfigResponse {
     safeConfig.overrides = withoutStoredSecretBindings(safeConfig.overrides);
     redactConfigSecrets(safeConfig.overrides, { previewPlaintext: true });
   }
+  delete safeConfig.platformSections;
   return { ...safeConfig, revision: getConfigRevision(config) };
 }
 
@@ -1382,12 +1395,14 @@ function unstorableKeyResponse(res: Response, operation: string): Response {
 }
 
 /**
- * The answer to a reload that did not load librechat.yaml on this instance or did not reach
- * every instance, or `null` when it did. A refused file is reported first, since retrying cannot
- * fix it; its issues carry locations and zod codes only.
+ * The answer to a reload that did not load librechat.yaml on this instance, did not apply its
+ * `interface` permissions (`synced`) or did not reach every instance, or `null` when it did. A
+ * refused file is reported first, since retrying cannot fix it; its issues carry locations and
+ * zod codes only.
  */
 function getReloadFailure(
   report: ConfigReloadReport,
+  synced: boolean,
 ): { status: number; body: AdminConfigReloadErrorResponse } | null {
   const loadFailure = report.loaded?.ok === false ? report.loaded.error : undefined;
   if (loadFailure?.code === 'CONFIG_INVALID') {
@@ -1400,7 +1415,7 @@ function getReloadFailure(
       },
     };
   }
-  if (!report.cleared || loadFailure) {
+  if (!report.cleared || loadFailure || !synced) {
     return {
       status: 500,
       body: { error: 'Failed to reload config', code: 'CONFIG_RELOAD_FAILED' },
@@ -2623,6 +2638,7 @@ export function createAdminConfigHandlers(deps: AdminConfigDeps): {
     getAppConfig,
     invalidateConfigCaches,
     reloadConfigCaches,
+    syncInterfacePermissions,
     recordAuditEntry,
     auditFailClosed,
     overrideCacheTtlMs = DEFAULT_OVERRIDE_CACHE_TTL,
@@ -2630,6 +2646,58 @@ export function createAdminConfigHandlers(deps: AdminConfigDeps): {
     rederiveEndpoints = false,
     isLangfusePromptSyncAvailable = () => false,
   } = deps;
+
+  /** Trust is minted from the platform capability, never from a request body or tenant role. */
+  async function canStampPlatform(user: CapabilityUser): Promise<boolean> {
+    return hasCapability(user, SystemCapabilities.MANAGE_CONFIGS, { platformOnly: true });
+  }
+
+  function stampSections(
+    stored: ConfigRecord | null,
+    draft: ConfigDraft,
+    platform: boolean,
+    principalType: PrincipalType,
+    principalId: string,
+    tenantId: string | undefined,
+    revision: ConfigRevision,
+  ): ConfigDraft {
+    const baseInTenant = tenantId != null && isBaseConfigPrincipal({ principalType, principalId });
+    const previous = baseInTenant
+      ? {}
+      : verifiedPlatformSections(
+          {
+            overrides: stored?.overrides ?? {},
+            tombstones: stored?.tombstones ?? [],
+            configVersion: stored?.configVersion,
+          },
+          stored?.platformSections,
+        );
+    const version =
+      revision === ABSENT_CONFIG_REVISION
+        ? 1
+        : (parseConfigRevision(revision)?.configVersion ?? 0) + 1;
+    const sections = new Set([
+      ...Object.keys(stored?.overrides ?? {}),
+      ...Object.keys(draft.overrides),
+      ...(stored?.tombstones ?? []).map(getTopLevelSection),
+      ...draft.tombstones.map(getTopLevelSection),
+    ]);
+    const stamps: Record<string, string> = {};
+    for (const section of sections) {
+      const before =
+        stored &&
+        getPlatformSectionFingerprint(section, {
+          overrides: stored.overrides ?? {},
+          tombstones: stored.tombstones ?? [],
+        });
+      const after = getPlatformSectionFingerprint(section, draft);
+      const changed = before !== after;
+      if ((platform && changed && !baseInTenant) || (!changed && previous[section])) {
+        stamps[section] = `${version}:${after}`;
+      }
+    }
+    return Object.keys(stamps).length > 0 ? { ...draft, platformSections: stamps } : draft;
+  }
 
   const envAllowlist = parseEnvAllowlist(overrideEnvAllowlist);
 
@@ -2795,6 +2863,7 @@ export function createAdminConfigHandlers(deps: AdminConfigDeps): {
     expectedRevision: ConfigRevision | undefined,
     scope: WriteScope,
     loadedBase?: AppConfig,
+    platform = false,
   ): Promise<ConfigMutationOutcome<RemovalResult>> {
     const paths = getRemovalPaths(target);
     const needsBase =
@@ -2805,11 +2874,28 @@ export function createAdminConfigHandlers(deps: AdminConfigDeps): {
       ? (loadedBase ?? (await getBaseAppConfig(scope.tenantId)))
       : undefined;
     const base: Partial<TCustomConfig> = baseConfig?.config ?? {};
+    let current: ConfigRecord | null = null;
     return runConfigMutation<RemovalResult>(
       {
-        read: () => readScopedConfig(principalType, principalId, scope),
+        read: async () => {
+          current = await readScopedConfig(principalType, principalId, scope);
+          return current;
+        },
         write: (draft, revision) =>
-          writeConfigDocument(principalType, principalId, draft, revision),
+          writeConfigDocument(
+            principalType,
+            principalId,
+            stampSections(
+              current,
+              draft,
+              platform,
+              principalType,
+              principalId,
+              scope.tenantId,
+              revision,
+            ),
+            revision,
+          ),
       },
       async (stored) => {
         if (!stored && !removal.tombstone) {
@@ -2873,8 +2959,11 @@ export function createAdminConfigHandlers(deps: AdminConfigDeps): {
     return getAppConfig({ tenantId, baseOnly: true });
   }
 
-  function getEnvPolicy(baseYaml: Partial<TCustomConfig>): EnvReferencePolicy {
-    return createEnvReferencePolicy({ config: baseYaml, allowlist: envAllowlist });
+  function getEnvPolicy(
+    baseYaml: Partial<TCustomConfig>,
+    sections?: ReadonlySet<string>,
+  ): EnvReferencePolicy {
+    return createEnvReferencePolicy({ config: baseYaml, allowlist: envAllowlist, sections });
   }
 
   /**
@@ -3088,7 +3177,16 @@ export function createAdminConfigHandlers(deps: AdminConfigDeps): {
   ): Promise<ConfigRecord | null> {
     const revision = getConfigRevision(written);
     if (previous) {
-      return writeConfigDocument(principalType, principalId, toConfigDraft(previous), revision);
+      const draft = toConfigDraft(previous);
+      const sections = verifiedPlatformSections(previous, previous.platformSections);
+      const version = (parseConfigRevision(revision)?.configVersion ?? 0) + 1;
+      draft.platformSections = Object.fromEntries(
+        Object.keys(sections).map((section) => [
+          section,
+          `${version}:${getPlatformSectionFingerprint(section, draft)}`,
+        ]),
+      );
+      return writeConfigDocument(principalType, principalId, draft, revision);
     }
     await deleteConfig(principalType, principalId, undefined, { expectedRevision: revision });
     return null;
@@ -3156,9 +3254,13 @@ export function createAdminConfigHandlers(deps: AdminConfigDeps): {
       base: ConfigRecord | null,
     ) => Promise<ConfigMutationPlan<T>>,
     expectedRevision: ConfigRevision | undefined,
+    platform = false,
   ): Promise<FloorOutcome<T>> {
     const readsBase = yaml != null && !isBaseConfigPrincipal({ principalType, principalId });
-    const attempt: { base: ConfigRecord | null } = { base: null };
+    const attempt: { base: ConfigRecord | null; stored: ConfigRecord | null } = {
+      base: null,
+      stored: null,
+    };
     const floorOver = (base: ConfigRecord | null): Partial<TCustomConfig> => {
       if (yaml == null) {
         return {};
@@ -3173,10 +3275,24 @@ export function createAdminConfigHandlers(deps: AdminConfigDeps): {
             readsBase ? readActiveBase(scope.tenantId) : null,
           ]);
           attempt.base = base;
+          attempt.stored = stored;
           return stored;
         },
         write: (draft, revision) =>
-          writeConfigDocument(principalType, principalId, draft, revision),
+          writeConfigDocument(
+            principalType,
+            principalId,
+            stampSections(
+              attempt.stored,
+              draft,
+              platform,
+              principalType,
+              principalId,
+              scope.tenantId,
+              revision,
+            ),
+            revision,
+          ),
       },
       (stored) => plan(stored, floorOver(attempt.base), attempt.base),
       { expectedRevision },
@@ -3563,7 +3679,10 @@ export function createAdminConfigHandlers(deps: AdminConfigDeps): {
         }
       }
 
-      const envPolicy = getEnvPolicy(baseYaml);
+      const envPolicy = getEnvPolicy(
+        baseYaml,
+        hasBroadManage ? undefined : new Set(overrideSections),
+      );
       const envIssues = getEnvReferenceIssues(filteredOverrides, envPolicy);
       if (envIssues.length > 0) {
         return invalidOverrideResponse(res, envIssues);
@@ -3669,6 +3788,7 @@ export function createAdminConfigHandlers(deps: AdminConfigDeps): {
             };
           },
           expected.value,
+          await canStampPlatform(user),
         );
       } catch (error) {
         return await writeFailureResponse(res, error, principalType, principalId);
@@ -3926,7 +4046,10 @@ export function createAdminConfigHandlers(deps: AdminConfigDeps): {
         }
       }
 
-      const envPolicy = getEnvPolicy(baseYaml);
+      const envPolicy = getEnvPolicy(
+        baseYaml,
+        hasBroadManage ? undefined : new Set(managedSections),
+      );
       const envIssues = validEntries.flatMap(({ target, value }) =>
         getEnvReferenceIssues(value, envPolicy, target.segments),
       );
@@ -4034,6 +4157,7 @@ export function createAdminConfigHandlers(deps: AdminConfigDeps): {
             };
           },
           expected.value,
+          await canStampPlatform(user),
         );
       } catch (error) {
         return await writeFailureResponse(res, error, principalType, principalId);
@@ -4238,6 +4362,7 @@ export function createAdminConfigHandlers(deps: AdminConfigDeps): {
           expected.value,
           scope,
           mcpBase,
+          await canStampPlatform(user),
         );
       } catch (error) {
         return await writeFailureResponse(res, error, principalType, principalId);
@@ -4368,6 +4493,8 @@ export function createAdminConfigHandlers(deps: AdminConfigDeps): {
             { tombstone: false },
             expected.value,
             await resolveWriteScope(principalType, principalId),
+            undefined,
+            await canStampPlatform(user),
           );
           if (!outcome.written && outcome.result.status !== 200) {
             return removalStopResponse(res, outcome.result);
@@ -4537,7 +4664,10 @@ export function createAdminConfigHandlers(deps: AdminConfigDeps): {
           : resolveWriteReadAccess(user, hasBroadManage, managedSections),
       ]);
       const baseYaml: Partial<TCustomConfig> = baseConfig?.config ?? {};
-      const envPolicy = getEnvPolicy(baseYaml);
+      const envPolicy = getEnvPolicy(
+        baseYaml,
+        hasBroadManage ? undefined : new Set(managedSections),
+      );
       for (const change of changes) {
         if (
           change.op === 'rename' &&
@@ -4768,6 +4898,7 @@ export function createAdminConfigHandlers(deps: AdminConfigDeps): {
           baseYaml,
           plan,
           expected.value,
+          await canStampPlatform(user),
         );
       } catch (error) {
         return await writeFailureResponse(res, error, principalType, principalId);
@@ -5001,6 +5132,23 @@ export function createAdminConfigHandlers(deps: AdminConfigDeps): {
     }
   }
 
+  /** Applies the reloaded `interface` permissions; false when that failed, which is logged. */
+  async function syncPermissions(): Promise<boolean> {
+    if (!syncInterfacePermissions) {
+      return true;
+    }
+    try {
+      await syncInterfacePermissions();
+      return true;
+    } catch (error) {
+      logger.error(
+        '[adminConfig] reloadConfig could not apply interface permissions:',
+        getSafeErrorMetadata(error),
+      );
+      return false;
+    }
+  }
+
   /**
    * POST /reload — Reload librechat.yaml on every instance without a config write.
    *
@@ -5016,6 +5164,15 @@ export function createAdminConfigHandlers(deps: AdminConfigDeps): {
    * wait. Only an admin without a tenant with broad `manage:configs` may reload: the file, the
    * MCP servers it defines and the caches dropped belong to every tenant, and a tenant admin
    * cannot edit the file.
+   *
+   * Once the file loaded here, its `interface` permissions are applied to the base roles by the
+   * rule startup applies them, so a reload lands an edit the way a restart does: a permission
+   * type the file sets explicitly is written, and every other stored value, such as one an admin
+   * changed through the roles routes, is kept. Removing a field from the file therefore leaves
+   * the role as it is, as a restart would. Each flag is written by its own path, so an admin's
+   * concurrent edit to another flag is kept. The roles live in the database, so this instance
+   * applies them for every instance; a failed write answers 500 `CONFIG_RELOAD_FAILED` and a retry
+   * applies them again.
    */
   async function reloadConfig(req: ServerRequest, res: Response): Promise<Response> {
     try {
@@ -5042,7 +5199,8 @@ export function createAdminConfigHandlers(deps: AdminConfigDeps): {
       }
 
       const report = await reloadConfigCaches();
-      const failure = getReloadFailure(report);
+      const synced = report.loaded?.ok === false || (await syncPermissions());
+      const failure = getReloadFailure(report, synced);
       if (failure) {
         await emitAudit(req, {
           action: 'config.reloaded',

@@ -1,4 +1,6 @@
+export * from './ban';
 export * from './domain';
+export * from './authMethod';
 export * from './openid';
 export * from './saml';
 export * from './ldap';
@@ -39,3 +41,6 @@ export * from './limiter';
 export * from './tempuser';
 export * from './resetRequest';
 export * from './rateLimits';
+export * from './sharepoint';
+export * from './bootstrap';
+export * from './registration';

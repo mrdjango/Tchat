@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { isAgentsEndpoint, isAssistantsEndpoint } from 'librechat-data-provider';
+import { isAgentsEndpoint } from 'librechat-data-provider';
 import type { TImageSpec, TModelSpec } from 'librechat-data-provider';
 import type { ImageGenChoice } from './useImageGenChoice';
 import type { Endpoint, SelectedValues } from '~/common';
@@ -91,7 +91,7 @@ export default function useRepairImageModelChat({
     if (!catalog.ready || !selEndpoint || !selModel) {
       return;
     }
-    if (isAgentsEndpoint(selEndpoint) || isAssistantsEndpoint(selEndpoint)) {
+    if (isAgentsEndpoint(selEndpoint)) {
       return;
     }
     if (catalog.isChatModel(selModel)) {

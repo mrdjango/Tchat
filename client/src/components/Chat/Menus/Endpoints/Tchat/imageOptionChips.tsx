@@ -17,9 +17,9 @@ const identity = (value: string) => value;
 /**
  * One bar chip per parameter the active image model honours, placed after the
  * Image Gen chip: its label names the parameter, its menu holds Auto plus the
- * model's values, and its ✕ (shown only while a value is pinned) goes back to
- * Auto, which leaves the choice to the chat model. Bar-only: they never appear
- * as palette rows, so they cannot be pinned or favourited on their own.
+ * model's values, and clicking it while a value is pinned goes back to Auto,
+ * which leaves the choice to the chat model. Bar-only: they never appear as
+ * palette rows, so they cannot be pinned or favourited on their own.
  */
 export function imageOptionChips({
   spec,

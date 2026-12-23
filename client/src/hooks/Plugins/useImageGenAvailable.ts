@@ -1,5 +1,4 @@
 import { useMemo } from 'react';
-import { EModelEndpoint } from 'librechat-data-provider';
 import type { TPlugin } from 'librechat-data-provider';
 import { useAvailableToolsQuery } from '~/data-provider';
 
@@ -12,7 +11,7 @@ export const IMAGE_GEN_TOOL_KEY = 'image_gen_oai';
  * where no key is configured.
  */
 export default function useImageGenAvailable(): boolean {
-  const { data: tools } = useAvailableToolsQuery(EModelEndpoint.agents);
+  const { data: tools } = useAvailableToolsQuery();
   return useMemo(
     () => (tools ?? []).some((tool: TPlugin) => tool.pluginKey === IMAGE_GEN_TOOL_KEY),
     [tools],
