@@ -1879,6 +1879,14 @@ describe('CloudFront cookie integration', () => {
       );
     });
 
+    it('lets the caller set the lifetime of a new session', async () => {
+      await setAuthTokens('user-123', mockResponse(), null, null, { expiresIn: 5000 });
+      expect(createSession).toHaveBeenCalledWith(
+        'user-123',
+        expect.objectContaining({ expiresIn: 5000 }),
+      );
+    });
+
     it('uses the fetched user id as the canonical CloudFront user scope', async () => {
       getUserById.mockResolvedValueOnce({
         _id: { toString: () => 'canonical-user' },

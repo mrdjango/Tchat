@@ -533,3 +533,35 @@ describe('local refresh of a banned account', () => {
     expect(accessToken(sent) == null).toBe(banned);
   });
 });
+
+describe('local refresh of a session the identity provider ended', () => {
+  it('deletes the session and signs the client out', async () => {
+    const userId = await createUser();
+    const { session, refreshToken } = await methods.createSession(userId);
+    const isSessionEnded = jest.fn().mockResolvedValue(true);
+
+    const sent = await refresh(createDeps({ isSessionEnded }), refreshToken);
+
+    expect(isSessionEnded).toHaveBeenCalledWith(expect.anything(), String(session._id));
+    expect(sent.status).toBe(401);
+    expect(sent.cookies.refreshToken).toBeNull();
+    expect(await mongoose.models.Session.countDocuments({})).toBe(0);
+  });
+
+  it('keeps the first expiry of a longer session it renews', async () => {
+    const userId = await createUser();
+    const expiresIn = 60 * 24 * 60 * 60 * 1000;
+    const { session, refreshToken } = await methods.createSession(userId, { expiresIn });
+
+    const sent = await refresh(
+      createDeps({ isSessionEnded: jest.fn().mockResolvedValue(false) }),
+      refreshToken,
+    );
+
+    const renewed = await mongoose.models.Session.findById(session._id);
+    expect(sent.status).toBe(200);
+    expect(renewed.expiration).toEqual(session.expiration);
+    const { exp } = jwt.decode(String(sent.cookies.refreshToken)) as { exp: number };
+    expect(Math.abs(exp * 1000 - session.expiration!.getTime())).toBeLessThan(2000);
+  });
+});

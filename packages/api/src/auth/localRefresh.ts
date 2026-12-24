@@ -4,7 +4,7 @@ import {
   AUTH_SESSION_CHECK_UNAVAILABLE,
   TWO_FACTOR_ENROLLMENT_REQUIRED_CODE,
 } from 'librechat-data-provider';
-import type { ISession, OIDCTokens } from '@librechat/data-schemas';
+import type { ISession, IUser, OIDCTokens } from '@librechat/data-schemas';
 import type { Request, Response } from 'express';
 import type { TwoFactorConfigReader, TokenIssuance, TwoFactorAccount } from './twoFactor';
 import {
@@ -47,7 +47,8 @@ type RefreshUser = Pick<
   | 'twoFactorEnabled'
   | 'twoFactorEnrolledAt'
   | 'credentialsChangedAt'
->;
+> &
+  Partial<Pick<IUser, 'email' | 'openidId'>>;
 
 type RefreshSession = Pick<ISession, 'expiration' | 'previousRefreshTokens' | 'authMethod'> & {
   _id: UserIdentifier;
@@ -62,6 +63,8 @@ interface LocalRefreshDependencies {
   getUserById: (userId: string, projection: string) => Promise<RefreshUser | null>;
   /** Whether the account is banned; a banned account cannot refresh. */
   isBanned?: (userId: string) => Promise<boolean>;
+  /** Whether the identity provider ended this session, for example after a password change. */
+  isSessionEnded?: (user: RefreshUser, sessionId: string) => Promise<boolean>;
   findSession: (
     query: { userId: string; refreshToken: string },
     options: { lean: false; graceMs: number },
@@ -239,6 +242,12 @@ export function createLocalRefreshHandler(deps: LocalRefreshDependencies) {
 
       const session = await findSession(userId, refreshToken);
       if (session && session.expiration > new Date()) {
+        if (await deps.isSessionEnded?.(user, session._id.toString())) {
+          await deps.deleteSession({ sessionId: session._id.toString() });
+          res.clearCookie('refreshToken');
+          clearSessionHintCookie(res);
+          return res.status(401).send(EXPIRED_REFRESH_MESSAGE);
+        }
         if (requiresEnrollment(user)) {
           const config = await readTwoFactorConfig(deps.getAppConfig);
           await deps.deleteSession({ sessionId: session._id.toString() });

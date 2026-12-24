@@ -5,6 +5,7 @@ import { secretsMatch } from './signing.js';
 import { TINYFISH_PREFIX, createTinyfish } from './tinyfish.js';
 import { CATALOG_PREFIX, createCatalog } from './catalog.js';
 import { CREDIT_PATH, createCredit } from './credit.js';
+import { ACCOUNT_PATH, createAccount } from './account.js';
 
 /** Paths the chat app is allowed to reach. Everything else is refused here
  *  rather than forwarded, so the broker can never be used as an open relay.
@@ -84,6 +85,7 @@ export const createApp = ({ config, cache, fetchImpl = fetch, logger = console }
   const tinyfish = createTinyfish({ config, fetchImpl });
   const catalog = createCatalog({ config, cache, fetchImpl });
   const credit = createCredit({ config, cache, fetchImpl });
+  const account = createAccount({ config, fetchImpl });
 
   const relay = async (request, url, token, bodyBytes) => {
     const upstream = new URL(url.pathname + url.search, config.upstreamBaseUrl);
@@ -120,6 +122,9 @@ export const createApp = ({ config, cache, fetchImpl = fetch, logger = console }
       }
       if (url.pathname === CREDIT_PATH) {
         return await credit(request, url);
+      }
+      if (url.pathname === ACCOUNT_PATH) {
+        return await account(request, url);
       }
       if (!RELAY_PREFIXES.some((prefix) => url.pathname.startsWith(prefix))) {
         throw new BrokerError({
