@@ -909,6 +909,24 @@ function createOpenIDCallback(existingUsersOnly) {
   };
 }
 
+/** Never registered with the provider: it only marks a code as the mobile app's own. */
+const MOBILE_REDIRECT_PATH = '/oauth/openid/mobile';
+
+/**
+ * Signs in with an authorization code the mobile app got straight from TensorGrid, instead of a
+ * browser callback. The user is found or created exactly as in the browser flow.
+ * @param {string} code
+ * @returns {Promise<Object>} The authenticated user object with tokenset
+ */
+async function authenticateMobileCode(code) {
+  const config = getOpenIdConfig();
+  const callback = new URL(MOBILE_REDIRECT_PATH, process.env.DOMAIN_SERVER);
+  callback.searchParams.set('code', code);
+  callback.searchParams.set('iss', config.serverMetadata().issuer);
+  const tokenset = await client.authorizationCodeGrant(config, callback, { idTokenExpected: true });
+  return processOpenIDAuth(tokenset);
+}
+
 /**
  * Sets up the OpenID strategy specifically for admin authentication.
  * @param {Configuration} openidConfig
@@ -1021,6 +1039,7 @@ function getOpenIdConfig() {
 
 module.exports = {
   setupOpenId,
+  authenticateMobileCode,
   getOpenIdConfig,
   getOpenIdEmail,
   getRoleSource,

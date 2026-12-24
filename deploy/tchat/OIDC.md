@@ -128,17 +128,31 @@ Keep one break-glass local admin until step 2 has held.
 
 ## Mobile clients
 
-Tchat-Mobile (the native Android/iOS client, `TensorGrid-stacks/Tchat-Mobile`) uses this same
-flow — no second OIDC client and no extra redirect URI are needed. Its OAuth launch and the
-callback both end at `https://chat.tensorgrid.space`, exactly like the web client, so the single
-redirect URI registered in step 2 above covers both. `OPENID_USE_PKCE=false` is fine for it too,
-for the same reason it's fine for web: the authorization code never leaves the server:
-`oauthHandler` exchanges it for tokens server-side before ever redirecting back to the client.
+Tchat-Mobile has its own sign-in and sign-up screens and never opens this site to sign in. It uses
+the OIDC client above, with no second client and no extra redirect URI to register:
 
-As of this writing the mobile client's OAuth flow itself is still being hardened — see
-`Tchat-Mobile/TCHAT.md`'s "OIDC: known-fragile" section before flipping
-`ALLOW_EMAIL_LOGIN=false` in production. `NON_BROWSER_VIOLATION_SCORE=0` (in `env.example`) is a
-separate, already-required prerequisite for the mobile client generally, not specific to OIDC.
+1. The app signs in to TensorGrid (`/api/auth/login/`, `/api/auth/register/`, or Google in the system
+   browser) and verifies the email there. TensorGrid sets a new wallet's currency from the phone's time zone.
+2. `POST https://tensorgrid.space/api/auth/tchat/` gives the app an authorization code for the client
+   named `Tchat`. Its redirect is `/oauth/openid/mobile` on this host, a marker no route serves, so
+   the web callback cannot redeem it.
+3. `POST /api/tchat/session` redeems the code on the server, finds or creates the user exactly like
+   the web callback, and answers like `/api/auth/login`.
+
+The session lasts 60 days from sign-in and renewing it does not extend it; the web session stays at
+`REFRESH_TOKEN_EXPIRY` (7 days). App versions up to 2026.12.2 still use the web flow in a WebView, so
+that flow must keep working.
+
+`NON_BROWSER_VIOLATION_SCORE=0` (in `env.example`) is required for the mobile client generally.
+
+**Deploy order:** TensorGrid first, then Tchat, then the app.
+
+## Password changes
+
+On every session renewal the API asks TensorGrid, through the broker's `/tchat/account`, when the
+password last changed and whether the account is active. A session older than the change ends, on web
+and mobile alike, within one access-token lifetime (`SESSION_EXPIRY`). If TensorGrid cannot answer,
+the session continues and the next renewal asks again.
 
 ## Notes
 

@@ -15,6 +15,16 @@ export const resolveSubject = async ({ config, cache, fetchImpl = fetch, email, 
     return cached;
   }
 
+  const data = await lookupAccount({ config, fetchImpl, email, openidSub });
+  if (data.status !== 'active') {
+    throw accountDisabled();
+  }
+  await cache.set(cacheKey, data.subject_id, config.subjectCacheSeconds);
+  return data.subject_id;
+};
+
+/** TensorGrid's own answer about one account, never cached here. */
+export const lookupAccount = async ({ config, fetchImpl = fetch, email, openidSub }) => {
   const body = canonicalJson({ email: email ?? '', openid_sub: openidSub ?? '' });
   const response = await request({
     fetchImpl,
@@ -37,13 +47,7 @@ export const resolveSubject = async ({ config, cache, fetchImpl = fetch, email, 
     throw upstreamUnavailable(`identity lookup returned ${response.status}`);
   }
 
-  const payload = await response.json();
-  const data = payload?.data ?? {};
-  if (data.status !== 'active') {
-    throw accountDisabled();
-  }
-  await cache.set(cacheKey, data.subject_id, config.subjectCacheSeconds);
-  return data.subject_id;
+  return (await response.json())?.data ?? {};
 };
 
 export const request = async ({ fetchImpl, url, method, body, headers, timeoutMs, signal }) => {
