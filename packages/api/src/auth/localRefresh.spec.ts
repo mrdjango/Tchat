@@ -535,6 +535,11 @@ describe('local refresh of a banned account', () => {
 });
 
 describe('local refresh of a session the identity provider ended', () => {
+  /** An earlier block puts CI's `NODE_ENV` back, and its shortcut skips the session. */
+  beforeEach(() => {
+    process.env.NODE_ENV = 'test';
+  });
+
   it('deletes the session and signs the client out', async () => {
     const userId = await createUser();
     const { session, refreshToken } = await methods.createSession(userId);
