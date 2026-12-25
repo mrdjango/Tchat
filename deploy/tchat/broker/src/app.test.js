@@ -3,6 +3,7 @@ import { createHash, createHmac } from 'node:crypto';
 import { test } from 'node:test';
 
 import { canonicalJson, signedHeaders } from './signing.js';
+import { parseFreeModels } from './config.js';
 import { createCache } from './cache.js';
 import { createApp } from './app.js';
 
@@ -21,6 +22,7 @@ const config = {
   subjectCacheSeconds: 900,
   tokenCacheSeconds: 3600,
   requestTimeoutMs: 5000,
+  freeModels: new Map(),
 };
 
 const silent = { error() {}, log() {} };
@@ -420,4 +422,100 @@ test('signed headers carry a fresh timestamp and the sha256= prefix', () => {
 
   assert.match(headers['X-TensorGrid-Signature'], /^sha256=[0-9a-f]{64}$/);
   assert.ok(Math.abs(Date.now() / 1000 - Number(headers['X-TensorGrid-Timestamp'])) < 5);
+});
+
+/** Sends chat calls through a broker with two free messages of `luna` and says which went free. */
+const freeBroker = (overrides) => {
+  const { impl, calls } = makeFetch(overrides);
+  const app = createApp({
+    config: { ...config, freeModels: new Map([['luna', 2]]) },
+    cache: createCache(),
+    fetchImpl: impl,
+    logger: silent,
+  });
+  const send = async (messageId, model = 'luna', headers = {}) => {
+    await app(
+      new Request('http://broker.internal/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${config.sharedKey}`,
+          'X-Tchat-User-Email': 'chat-user@example.com',
+          'X-Tchat-Message-Id': messageId,
+          ...headers,
+        },
+        body: JSON.stringify({ model, messages: [] }),
+      }),
+    );
+    return calls.at(-1).init.headers.get('x-tchat-free') === '1';
+  };
+  return { send, calls };
+};
+
+test('free messages are counted by message id and per model', async () => {
+  const { send } = freeBroker();
+
+  assert.equal(await send('m1'), true);
+  assert.equal(await send('m1'), true, 'the title of m1 belongs to the same message');
+  assert.equal(await send('m2', 'other'), false, 'a model outside the setting is always paid');
+  assert.equal(await send('m2'), true);
+  assert.equal(await send('m3'), false, 'the third message is paid');
+  assert.equal(await send('m2'), true, 'a message that started free stays free');
+});
+
+test('a call without a message id is paid, whatever the caller claims', async () => {
+  const { send } = freeBroker();
+
+  assert.equal(await send('', 'luna', { 'X-Tchat-Free': '1' }), false);
+});
+
+test('replaying one message id cannot buy unlimited free calls', async () => {
+  const { send } = freeBroker();
+  const results = [];
+  for (let i = 0; i < 21; i += 1) {
+    results.push(await send('m1'));
+  }
+
+  assert.equal(results.filter(Boolean).length, 20);
+  assert.equal(results.at(-1), false);
+});
+
+test('the free window reopens five hours after its first message', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const { send } = freeBroker();
+  await send('m1');
+  t.mock.timers.tick(4 * 3600 * 1000);
+  await send('m2');
+
+  assert.equal(await send('m3'), false);
+  t.mock.timers.tick(3600 * 1000);
+  assert.equal(await send('m3'), true);
+});
+
+test('a token refresh replays a free call as free and uses one unit', async () => {
+  const { send, calls } = freeBroker({ upstreamStatuses: [401, 200] });
+  await send('m1');
+
+  const relayed = calls.filter((entry) => entry.url.startsWith(config.upstreamBaseUrl));
+  assert.deepEqual(
+    relayed.map((entry) => entry.init.headers.get('x-tchat-free')),
+    ['1', '1'],
+  );
+  assert.equal(await send('m2'), true);
+});
+
+test('a broken free-model setting turns the offer off and keeps the broker up', (t) => {
+  t.mock.method(console, 'error', () => {});
+
+  assert.deepEqual(
+    [...parseFreeModels('{"gpt-6-luna": 5, "claude-haiku-5-5": 3}')],
+    [
+      ['gpt-6-luna', 5],
+      ['claude-haiku-5-5', 3],
+    ],
+  );
+  assert.equal(console.error.mock.callCount(), 0);
+  for (const value of ['{gpt-6-luna: 5}', '{"gpt-6-luna": "5"}', '{"gpt-6-luna": -1}', 'null']) {
+    assert.equal(parseFreeModels(value).size, 0, value);
+  }
+  assert.equal(console.error.mock.callCount(), 4);
 });

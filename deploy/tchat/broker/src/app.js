@@ -5,6 +5,7 @@ import { secretsMatch } from './signing.js';
 import { TINYFISH_PREFIX, createTinyfish } from './tinyfish.js';
 import { CATALOG_PREFIX, createCatalog } from './catalog.js';
 import { CREDIT_PATH, createCredit } from './credit.js';
+import { createFreeQuota } from './free.js';
 import { ACCOUNT_PATH, createAccount } from './account.js';
 
 /** Paths the chat app is allowed to reach. Everything else is refused here
@@ -62,7 +63,15 @@ const identityOf = (headers) => ({
   userId: (headers.get('x-tchat-user-id') ?? '').trim(),
 });
 
-const forwardedHeaders = (headers, token) => {
+const modelOf = (bodyBytes) => {
+  try {
+    return JSON.parse(bodyBytes).model;
+  } catch {
+    return undefined;
+  }
+};
+
+const forwardedHeaders = (headers, token, free) => {
   const result = new Headers();
   for (const [name, value] of headers) {
     const lower = name.toLowerCase();
@@ -72,6 +81,10 @@ const forwardedHeaders = (headers, token) => {
     result.set(name, value);
   }
   result.set('Authorization', `Bearer ${token}`);
+  if (free) {
+    // The Gateway charges nothing for a call that carries this on a TCHAT token.
+    result.set('X-Tchat-Free', '1');
+  }
   return result;
 };
 
@@ -85,13 +98,14 @@ export const createApp = ({ config, cache, fetchImpl = fetch, logger = console }
   const tinyfish = createTinyfish({ config, fetchImpl });
   const catalog = createCatalog({ config, cache, fetchImpl });
   const credit = createCredit({ config, cache, fetchImpl });
+  const takeFree = createFreeQuota(config.freeModels);
   const account = createAccount({ config, fetchImpl });
 
-  const relay = async (request, url, token, bodyBytes) => {
+  const relay = async (request, url, token, bodyBytes, free) => {
     const upstream = new URL(url.pathname + url.search, config.upstreamBaseUrl);
     return fetchImpl(upstream, {
       method: request.method,
-      headers: forwardedHeaders(request.headers, token),
+      headers: forwardedHeaders(request.headers, token, free),
       body: bodyBytes ?? undefined,
       redirect: 'manual',
     });
@@ -148,14 +162,20 @@ export const createApp = ({ config, cache, fetchImpl = fetch, logger = console }
           : Buffer.from(await request.arrayBuffer());
 
       let token = await resolveToken({ config, cache, fetchImpl, subject });
-      let response = await relay(request, url, token, bodyBytes);
+      const messageId = (request.headers.get('x-tchat-message-id') ?? '').trim();
+      // Decided once, so the 401 replay below does not use a second unit.
+      const free =
+        config.freeModels.size > 0 &&
+        messageId !== '' &&
+        takeFree({ subject, model: modelOf(bodyBytes), messageId });
+      let response = await relay(request, url, token, bodyBytes, free);
 
       if (response.status === 401) {
         // The cached token was revoked or expired underneath us. Mint a fresh
         // one once; a second 401 is a real authorization failure worth showing.
         await invalidateToken({ cache, subject });
         token = await resolveToken({ config, cache, fetchImpl, subject, forceRefresh: true });
-        response = await relay(request, url, token, bodyBytes);
+        response = await relay(request, url, token, bodyBytes, free);
       }
 
       const headers = new Headers(response.headers);
