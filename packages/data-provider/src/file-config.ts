@@ -254,6 +254,10 @@ export const resolveUseResponsesApi = (
 export const prefersResponsesApiByModel = (model?: string | null): boolean =>
   gpt6Tier(model) != null;
 
+/** Models that bill PDF page images at high detail unless told otherwise: GPT-5.6 and later. */
+export const defaultsToHighDetailPdf = (model?: string | null): boolean =>
+  prefersResponsesApiByModel(model) || /\bgpt-5\.6\b/.test(model ?? '');
+
 /** The server has transport and administrator settings the browser cannot see.
  * Missing policy never enables model-based uploads (including during upgrades). */
 export const resolveEffectiveUseResponsesApi = ({
@@ -827,6 +831,8 @@ export const fileConfigSchema = z.object({
   serverFileSizeLimit: z.number().min(0).optional(),
   /** MB of extracted text one user may embed for file search per calendar month (UTC). */
   embeddingMonthlyLimit: z.number().min(0).optional(),
+  /** Send PDFs that have a text layer to GPT-5.6 and later with cheaper, low-detail page images. */
+  lowDetailPdf: z.boolean().optional(),
   avatarSizeLimit: z.number().min(0).optional(),
   fileTokenLimit: z.number().min(0).optional(),
   fileContextSizeLimit: z.number().min(0).optional(),

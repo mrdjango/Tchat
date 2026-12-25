@@ -132,6 +132,19 @@ collection `embeddingusages`, one record per user and month (`<user id>:<YYYY-MM
 delete a record to give that user a fresh month. An embedding that fails stays
 counted, so if the key ran dry, delete that month's records after topping it up.
 
+## PDF attachments
+
+An ordinary PDF attachment goes to the model whole, on every message of the chat. GPT-5.6
+and later bill the extracted text plus an image of each page that holds a picture, about
+3000 tokens at high detail, their default, and about 1000 at low detail.
+`fileConfig.lowDetailPdf` in `librechat.yaml` asks for low detail when at most a fifth of
+the pages are pictures without text; other PDFs, such as scans, keep high detail.
+
+Only the Responses API takes that setting, so a GPT turn that sends a PDF goes to
+`/v1/responses` and every other turn stays on `/v1/chat/completions`. Before adding a
+Gateway channel for these models, check that it serves both. Remove the setting to send
+everything the old way.
+
 ## Files
 
 | Path | Purpose |

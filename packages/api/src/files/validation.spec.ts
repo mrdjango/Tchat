@@ -56,7 +56,12 @@ function createValidPdf(pages: number, incrementalRewrites = 0, tag = ''): Buffe
 }
 
 /** Builds a PDF whose pages each draw `text`, plus a one-pixel picture on every page when `scanned`. */
-function createContentPdf(pages: number, text: string, scanned: boolean): Buffer {
+function createContentPdf(
+  pages: number,
+  text: string,
+  scanned: boolean,
+  pictureOnlyPages = 0,
+): Buffer {
   const image = 'q 595 0 0 842 0 0 cm BI /W 1 /H 1 /CS /G /BPC 8 ID \x80 EI Q';
   const stream = `BT /F1 2 Tf 50 790 Td (${text}) Tj ET ${scanned ? image : ''}`;
   const kids = Array.from({ length: pages }, (_, i) => `${5 + i} 0 R`).join(' ');
@@ -67,9 +72,10 @@ function createContentPdf(pages: number, text: string, scanned: boolean): Buffer
     `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
     ...Array.from(
       { length: pages },
-      () =>
-        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>',
+      (_, i) =>
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents ${i < pictureOnlyPages ? 5 + pages : 4} 0 R >>`,
     ),
+    `<< /Length ${image.length} >>\nstream\n${image}\nendstream`,
   ];
   let pdf = '%PDF-1.4\n';
   const offsets = objects.map((object, i) => {
@@ -207,6 +213,25 @@ describe('PDF Validation with fileConfig.endpoints.*.fileSizeLimit', () => {
       await expect(
         validatePdf(scan, scan.length, Providers.OPENAI, undefined, 'claude-opus-5-6'),
       ).resolves.toEqual({ isValid: true, pageCount: 3 });
+    });
+
+    it.each([
+      { name: 'text on every page', pictureOnly: 0, lowDetail: true, perPage: 1100 },
+      { name: 'a few picture pages', pictureOnly: 2, lowDetail: true, perPage: 1080 },
+      { name: 'many picture pages', pictureOnly: 5, lowDetail: undefined, perPage: 3050 },
+    ])('reads $name at low detail: $lowDetail', async ({ pictureOnly, lowDetail, perPage }) => {
+      const pdf = createContentPdf(16, text, true, pictureOnly);
+      const result = await validatePdf(
+        pdf,
+        pdf.length,
+        Providers.OPENAI,
+        undefined,
+        'gpt-6-astra',
+        undefined,
+        true,
+      );
+      expect(result.lowDetail).toBe(lowDetail);
+      expect(Math.abs((result.tokens ?? 0) / 16 - perPage)).toBeLessThan(40);
     });
 
     it('leaves the estimate out when the PDF cannot be parsed', async () => {

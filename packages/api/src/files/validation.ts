@@ -8,6 +8,7 @@ import {
   pdfPageCountSchema,
 } from 'librechat-data-provider';
 import type { PdfPageCountConfig, PdfPageCountLimits } from 'librechat-data-provider';
+import type { PdfMeasure } from './pdf-process';
 import { getModelMaxTokens } from '~/utils/tokens';
 import { parsePdfInProcess } from './pdf-process';
 
@@ -25,6 +26,8 @@ export interface PDFValidationResult {
   pageCount?: number;
   /** Estimated input tokens, for models billed by page content rather than page count. */
   tokens?: number;
+  /** Its page images may go at low detail, which is how `tokens` counts them. */
+  lowDetail?: boolean;
   isValid: boolean;
   error?: string;
 }
@@ -51,6 +54,7 @@ export async function validatePdf(
   configuredFileSizeLimit?: number,
   model?: string,
   parser?: PdfPageCountConfig,
+  preferLowDetail = false,
 ): Promise<PDFValidationResult> {
   if (provider === Providers.ANTHROPIC) {
     return validateAnthropicPdf(pdfBuffer, fileSize, configuredFileSizeLimit, model, parser);
@@ -70,6 +74,12 @@ export async function validatePdf(
     const result = await validateOpenAIPdf(fileSize, configuredFileSizeLimit);
     if (!result.isValid) {
       return result;
+    }
+    const lowDetailTokens = preferLowDetail
+      ? await measurePdfTokens('lowDetailTokens', pdfBuffer, parser)
+      : null;
+    if (lowDetailTokens) {
+      return { ...result, tokens: lowDetailTokens, lowDetail: true };
     }
     // shortcut: every other model reached this way is estimated by OpenAI's rule, add its own when it matters.
     return model?.toLowerCase().includes('claude')
@@ -134,12 +144,7 @@ async function estimatePdfTokens(
   pdfBuffer: Buffer,
   parser?: PdfPageCountConfig,
 ): Promise<number | null> {
-  const tokens = await measurePdf(
-    'tokens',
-    (buffer, limits) => parsePdfInProcess(buffer, limits, 'tokens'),
-    pdfBuffer,
-    parser,
-  );
+  const tokens = await measurePdfTokens('tokens', pdfBuffer, parser);
   if (tokens != null) {
     return tokens;
   }
@@ -148,8 +153,15 @@ async function estimatePdfTokens(
   return pages != null ? pages * OPENAI_TOKENS_PER_SCANNED_PAGE : null;
 }
 
+const measurePdfTokens = (
+  kind: 'tokens' | 'lowDetailTokens',
+  pdfBuffer: Buffer,
+  parser?: PdfPageCountConfig,
+): Promise<number | null> =>
+  measurePdf(kind, (buffer, limits) => parsePdfInProcess(buffer, limits, kind), pdfBuffer, parser);
+
 async function measurePdf(
-  kind: 'pages' | 'tokens',
+  kind: PdfMeasure,
   parse: (pdfBuffer: Buffer, limits: PdfPageCountLimits) => Promise<number | null>,
   pdfBuffer: Buffer,
   parser?: PdfPageCountConfig,
