@@ -11,6 +11,7 @@ import {
   createProvisionFilesCallback,
   createGeneratedFileQueue,
   getProvisionedCodeFileNotice,
+  getUnsearchedFileNotice,
 } from './callback';
 import { createFileProvisionRecovery, withFileProvisioning } from '../operations';
 import { mergeCodeFilesIntoContext } from '~/agents/codeFilesSession';
@@ -18,6 +19,7 @@ import { getProjectFileOwner, markProjectFile } from '../rag/owner';
 import { prepareQueuedCodeFileContext } from '../code/queued';
 import { createSubagentCodeRouting } from '~/code/targets';
 import { createCodeApiUploadRegistry } from '~/utils';
+import { EmbeddingBudgetError } from '../rag/errors';
 
 jest.mock('@librechat/data-schemas', () => ({
   logger: { error: jest.fn(), warn: jest.fn(), debug: jest.fn(), info: jest.fn() },
@@ -1539,6 +1541,28 @@ describe('createProvisionFilesCallback', () => {
       /aborting tool execution rather than searching without them/,
     );
     expect(agentToolContexts.get('agent-a')?.provisionState?.vectorDBFiles).toHaveLength(1);
+  });
+
+  it('searches without a file over the monthly limit and names it', async () => {
+    const vectorImpl = jest.fn(async ({ file }: { file: TFile }) => {
+      if (file.filename === 'huge.pdf') throw new EmbeddingBudgetError();
+      return { embedded: true, fileUpdate: { file_id: file.file_id, embedded: true } };
+    });
+    const small = makeFile({ file_id: 'small', filename: 'small.txt' });
+    const huge = makeFile({ file_id: 'huge', filename: 'huge.pdf' });
+    const { provisionFiles, agentToolContexts } = buildHarness({
+      contexts: [['agent-a', { provisionState: state([], [small, huge]) }]],
+      vectorImpl,
+    });
+
+    const provisioned = await provisionFiles(['file_search'], 'agent-a');
+
+    const notice = getUnsearchedFileNotice(provisioned, 'file_search');
+    expect(notice).toContain('"huge.pdf"');
+    expect(notice).not.toContain('small.txt');
+    expect(getUnsearchedFileNotice(provisioned, 'web_search')).toBeUndefined();
+    expect(small.embedded).toBe(true);
+    expect(agentToolContexts.get('agent-a')?.provisionState?.vectorDBFiles).toEqual([huge]);
   });
 
   it('ignores tool batches that need neither code nor search', async () => {

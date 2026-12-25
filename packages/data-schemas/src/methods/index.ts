@@ -88,6 +88,7 @@ export { createFileStorageMethods } from './fileStorage';
 export type { ServedArtifact, ServedArtifactFile } from './exhibit/serve';
 /* Memories */
 import { createMemoryMethods, type MemoryMethods } from './memory';
+import { createEmbeddingUsageMethods, type EmbeddingUsageMethods } from './embeddingUsage';
 /* Tool Favorites */
 import {
   createToolFavoriteMethods,
@@ -385,6 +386,7 @@ export type AllMethods = {
   FileMethods &
   FileStorageMethods &
   MemoryMethods &
+  EmbeddingUsageMethods &
   ToolFavoriteMethods &
   AgentCategoryMethods &
   AgentApiKeyMethods &
@@ -674,6 +676,7 @@ export function createMethods(
     ...createFileMethods(mongoose),
     ...createFileStorageMethods(mongoose),
     ...createMemoryMethods(mongoose),
+    ...createEmbeddingUsageMethods(mongoose),
     ...(deps.toolFavorites ?? createToolFavoriteMethods(mongoose)),
     ...createAgentCategoryMethods(mongoose),
     ...createAgentApiKeyMethods(mongoose),
@@ -807,6 +810,7 @@ export type {
   ProjectFileRecord,
   OwnedFileRecord,
   ProjectFilesOptions,
+  EmbeddingUsageMethods,
   ToolFavoriteMethods,
   AgentCategoryMethods,
   AgentApiKeyMethods,

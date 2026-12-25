@@ -1306,6 +1306,7 @@
   "com_error_files_limit_one": "File limit reached: {{count}} file",
   "com_error_files_limit_other": "File limit reached: {{count}} files",
   "com_error_files_process": "An error occurred while processing the file.",
+  "com_error_files_search_monthly_limit": "This file holds more text than you have left for file search this month. Try a smaller file, or wait until the first of next month.",
   "com_error_files_size_limit": "File(s) over the {{0}} MB size limit: {{1}}",
   "com_error_files_skipped_dupe": "Skipped duplicate file(s): {{0}}",
   "com_error_files_skipped_size": "Skipped file(s) over the {{0}} MB size limit: {{1}}",

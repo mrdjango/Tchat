@@ -3,6 +3,7 @@ const path = require('node:path');
 const axios = require('axios');
 const { mkdtemp, writeFile, rm } = require('node:fs/promises');
 const { RagEmbeddingError, isDefinitiveFileStorageFailure } = require('@librechat/api');
+const db = require('~/models');
 const { uploadVectors } = require('./crud');
 
 let directory;
@@ -59,4 +60,19 @@ it('does not promote legacy refusal flags to proof of remote absence', async () 
   expect(error.code).toBe('RAG_EMBEDDING_OUTCOME_UNKNOWN');
   expect(isDefinitiveFileStorageFailure(error)).toBe(false);
   expect(String(error)).not.toContain('private-document');
+});
+
+it('sends nothing to the embedding service once the monthly limit is reached', async () => {
+  const reserve = jest.spyOn(db, 'reserveEmbeddingBytes').mockResolvedValue(false);
+  jest.spyOn(axios, 'get').mockResolvedValue({ status: 200, statusText: 'OK' });
+  const post = jest
+    .spyOn(axios, 'post')
+    .mockResolvedValue({ status: 200, data: { text: 'notes' } });
+  const error = await uploadVectors({
+    ...params,
+    req: { ...params.req, config: { fileConfig: { embeddingMonthlyLimit: 1 } } },
+  }).catch((error) => error);
+  expect(error.message).toBe('com_error_files_search_monthly_limit');
+  expect(reserve).toHaveBeenCalledWith('user', 5, 1024 * 1024);
+  expect(post.mock.calls.map(([url]) => url)).toEqual(['http://rag.test/text']);
 });

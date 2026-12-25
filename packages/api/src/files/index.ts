@@ -29,6 +29,7 @@ export * from './rag';
 export * from './embeddingRecovery';
 export * from './rag/context';
 export * from './rag/search';
+export * from './rag/budget';
 export * from './rag/errors';
 export * from './rag/upload';
 export * from './regexEngine';
