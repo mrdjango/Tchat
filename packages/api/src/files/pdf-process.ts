@@ -12,10 +12,12 @@ const limit = createConcurrencyLimiter(1);
 const MAX_OUTPUT_BYTES = 16;
 const MEMORY_CHECK_MS = 25;
 
+export type PdfMeasure = 'pages' | 'tokens' | 'lowDetailTokens';
+
 export function parsePdfInProcess(
   input: Buffer,
   { timeoutMs, maxMemoryMiB }: PdfPageCountLimits,
-  measure: 'pages' | 'tokens' = 'pages',
+  measure: PdfMeasure = 'pages',
 ): Promise<number | null> {
   return limit(() =>
     runGuardedEncode(

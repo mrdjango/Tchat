@@ -153,6 +153,7 @@ describe('encodeAndFormatDocuments - fileConfig integration', () => {
         configuredLimit,
         undefined,
         undefined,
+        false,
       );
     });
 
@@ -183,6 +184,7 @@ describe('encodeAndFormatDocuments - fileConfig integration', () => {
         undefined,
         undefined,
         undefined,
+        false,
       );
     });
 
@@ -218,6 +220,7 @@ describe('encodeAndFormatDocuments - fileConfig integration', () => {
         undefined,
         undefined,
         undefined,
+        false,
       );
     });
 
@@ -261,6 +264,7 @@ describe('encodeAndFormatDocuments - fileConfig integration', () => {
         configuredLimit,
         undefined,
         parser,
+        false,
       );
     });
 
@@ -302,6 +306,7 @@ describe('encodeAndFormatDocuments - fileConfig integration', () => {
         configuredLimit,
         undefined,
         undefined,
+        false,
       );
     });
 
@@ -344,6 +349,7 @@ describe('encodeAndFormatDocuments - fileConfig integration', () => {
         undefined,
         undefined,
         undefined,
+        false,
       );
     });
   });
@@ -439,6 +445,7 @@ describe('encodeAndFormatDocuments - fileConfig integration', () => {
         mbToBytes(5),
         undefined,
         undefined,
+        false,
       );
     });
 
@@ -475,6 +482,7 @@ describe('encodeAndFormatDocuments - fileConfig integration', () => {
         mbToBytes(50),
         undefined,
         undefined,
+        false,
       );
     });
 
@@ -516,6 +524,7 @@ describe('encodeAndFormatDocuments - fileConfig integration', () => {
         mbToBytes(10),
         undefined,
         undefined,
+        false,
       );
       expect(mockedValidatePdf).toHaveBeenNthCalledWith(
         2,
@@ -525,6 +534,7 @@ describe('encodeAndFormatDocuments - fileConfig integration', () => {
         mbToBytes(10),
         undefined,
         undefined,
+        false,
       );
     });
   });
@@ -885,6 +895,39 @@ describe('encodeAndFormatDocuments - fileConfig integration', () => {
         filename: 'test.pdf',
         file_data: `data:application/pdf;base64,${mockContent}`,
       });
+    });
+
+    it.each([
+      { name: 'asks for low detail', setting: true, model: 'gpt-6-luna', asks: true },
+      { name: 'keeps the default without the setting', model: 'gpt-6-luna', asks: false },
+      { name: 'leaves other models alone', setting: true, model: 'gemini-3.8-flash', asks: false },
+      {
+        name: 'leaves Chat Completions alone',
+        setting: true,
+        model: 'gpt-6-luna',
+        chat: true,
+        asks: false,
+      },
+    ])('$name for a PDF with a text layer', async ({ setting, model, chat, asks }) => {
+      const req = {
+        config: { fileConfig: { lowDetailPdf: setting } },
+      } as unknown as ServerRequest;
+      const file = createMockFile(1);
+      const content = Buffer.from('test-pdf-content').toString('base64');
+      mockedGetFileStream.mockResolvedValue({ file, content, metadata: file });
+      mockedValidatePdf.mockImplementation(async (...args) => ({
+        isValid: true,
+        lowDetail: args[6] || undefined,
+      }));
+
+      const { documents } = await encodeAndFormatDocuments(
+        req,
+        [file],
+        { provider: Providers.OPENAI, useResponsesApi: !chat, model },
+        mockStrategyFunctions,
+      );
+
+      expect((documents[0] as { detail?: string }).detail).toBe(asks ? 'low' : undefined);
     });
 
     it.each([Providers.GOOGLE, Providers.VERTEXAI] as const)(
@@ -1929,7 +1972,7 @@ describe('encodeAndFormatDocuments - agents sharing a history', () => {
         jest.fn(),
       ),
     ).rejects.toThrow("PDF validation failed: PDF exceeds Anthropic's 100-page limit");
-    expect(mockedValidatePdf.mock.calls.map((call) => call.slice(2))).toEqual([
+    expect(mockedValidatePdf.mock.calls.map((call) => call.slice(2, 5))).toEqual([
       [Providers.OPENAI, undefined, undefined],
       [Providers.ANTHROPIC, undefined, 'claude-opus-4-1'],
     ]);

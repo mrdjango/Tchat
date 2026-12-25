@@ -5,6 +5,7 @@ import {
   isBedrockDocumentType,
   bedrockDocumentFormats,
   isAnthropicDocumentType,
+  defaultsToHighDetailPdf,
   isDocumentSupportedProvider,
   isAnthropicTextDocumentType,
 } from 'librechat-data-provider';
@@ -670,6 +671,12 @@ export async function encodeAndFormatDocuments(
   const formats = getReaderFormats(getDocumentFormat(provider, useResponsesApi, model), readers);
   /** Agents on another provider or API read the history too, so no one agent's block serves all. */
   const shared = formats.size > 1;
+  /** Only a Responses `input_file` can ask for low detail. */
+  const preferLowDetail =
+    !shared &&
+    useResponsesApi === true &&
+    req.config?.fileConfig?.lowDetailPdf === true &&
+    defaultsToHighDetailPdf(model);
   const formatBlock = (mimeType: string, content: string, filename?: string) =>
     shared
       ? formatSharedDocumentBlock(mimeType, content, filename)
@@ -846,6 +853,7 @@ export async function encodeAndFormatDocuments(
         configuredFileSizeLimit,
         model,
         pdfPageCount,
+        preferLowDetail,
       );
 
       if (!validation.isValid) {
@@ -864,6 +872,7 @@ export async function encodeAndFormatDocuments(
         pages ??= validation.pageCount ?? readerPages;
         if (pages && block.type !== 'media') Object.assign(block, { [pdfPages]: pages });
         if (validation.tokens) Object.assign(block, { [pdfTokens]: validation.tokens });
+        if (validation.lowDetail && block.type === 'input_file') block.detail = 'low';
         result.documents.push(block);
         result.files.push(metadata);
       }

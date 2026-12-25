@@ -9852,3 +9852,61 @@ describe('initializeAgent skill authoring on temporary turns', () => {
     });
   });
 });
+
+describe('initializeAgent - low-detail PDFs', () => {
+  const pdf = { file_id: 'pdf-1', type: 'application/pdf' };
+
+  const run = async ({
+    lowDetailPdf = true,
+    model = 'gpt-6-luna',
+    requestFiles = [] as unknown[],
+    earlierFiles = [] as unknown[],
+    stored = [pdf] as unknown[],
+    chosen = undefined as boolean | undefined,
+  }) => {
+    const { agent, req, loadTools, db } = createMocks({ model });
+    mockExtractLibreChatParams.mockReturnValue({
+      resendFiles: true,
+      modelOptions: { model, useResponsesApi: chosen },
+    });
+    req.config = { fileConfig: { lowDetailPdf } } as unknown as ServerRequest['config'];
+    db.getFiles = jest.fn(async (filter: unknown) =>
+      (filter as { type?: string }).type === 'application/pdf' ? stored : [],
+    );
+    db.getMessages = jest.fn(async (filter) =>
+      filter['files.type'] === 'application/pdf'
+        ? [{ messageId: 'm-1', files: earlierFiles as Array<{ file_id: string }> }]
+        : [],
+    );
+    await initializeAgent(
+      {
+        req,
+        agent,
+        loadTools,
+        requestFiles: requestFiles as never,
+        conversationId: 'convo-1',
+        parentMessageId: 'm-1',
+        endpointOption: { endpoint: EModelEndpoint.agents },
+        allowedProviders: new Set([Providers.OPENAI]),
+        isInitialAgent: true,
+      },
+      db,
+    );
+    const { results } = mockGetProviderConfig.mock;
+    const { getOptions } = results[results.length - 1].value;
+    return getOptions.mock.calls[0][0].model_parameters.useResponsesApi;
+  };
+
+  it('uses the Responses API when this message or an earlier one sent a PDF', async () => {
+    await expect(run({ requestFiles: [pdf] })).resolves.toBe(true);
+    await expect(run({ earlierFiles: [pdf] })).resolves.toBe(true);
+  });
+
+  it('changes nothing for other turns', async () => {
+    await expect(run({})).resolves.toBeUndefined();
+    await expect(run({ requestFiles: [pdf], stored: [] })).resolves.toBeUndefined();
+    await expect(run({ requestFiles: [pdf], lowDetailPdf: false })).resolves.toBeUndefined();
+    await expect(run({ requestFiles: [pdf], model: 'claude-opus-5-6' })).resolves.toBeUndefined();
+    await expect(run({ requestFiles: [pdf], chosen: false })).resolves.toBe(false);
+  });
+});

@@ -119,6 +119,12 @@ fileConfig:
   # or $0.25-0.38 of that key; tables full of numbers cost more, at most about $1.50.
   # Counted when a file is embedded; deleting it gives nothing back.
   embeddingMonthlyLimit: 10
+  # GPT-5.6 and later bill about 3000 tokens for the image of each PDF page that holds a
+  # picture, a plain background included. This sends those images at low detail, about 1000,
+  # when the PDF has a text layer; the text itself is sent in full either way. Scans keep
+  # high detail. Such turns use /v1/responses, the only API that takes the setting, so a
+  # Gateway channel that serves these models has to serve it too.
+  lowDetailPdf: true
   endpoints:
     default:
       fileSizeLimit: 20

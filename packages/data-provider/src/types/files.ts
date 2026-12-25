@@ -145,6 +145,8 @@ export type FileConfigInput = {
   serverFileSizeLimit?: number;
   /** MB of extracted text one user may embed for file search per calendar month (UTC). */
   embeddingMonthlyLimit?: number;
+  /** Send PDFs that have a text layer to GPT-5.6 and later with cheaper, low-detail page images. */
+  lowDetailPdf?: boolean;
   avatarSizeLimit?: number;
   fileContextSizeLimit?: number;
   fileContextCharLimit?: number;

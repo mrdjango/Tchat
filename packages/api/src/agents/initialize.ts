@@ -17,6 +17,7 @@ import {
   replaceSpecialVars,
   providerEndpointMap,
   normalizeEndpointName,
+  defaultsToHighDetailPdf,
 } from 'librechat-data-provider';
 import type {
   AgentToolResources,
@@ -1231,7 +1232,7 @@ export interface InitializeAgentDbMethods extends EndpointDbMethods {
   ) => Promise<unknown[]>;
   /** Get messages for a conversation (supports select for field projection) */
   getMessages?: (
-    filter: { conversationId: string },
+    filter: { conversationId: string; 'files.type'?: string },
     select?: string,
   ) => Promise<Array<{
     messageId: string;
@@ -1711,6 +1712,42 @@ export async function initializeAgent(
     inference.parameters,
   );
   const finalModelOptions = pinAgentModel(modelOptions, agent.model);
+
+  /* Low-detail PDF pages exist only in the Responses API, and the API has to be chosen before
+   * `getOptions` shapes the request, so a turn that sends a PDF is found from its records here.
+   * The conversation's own file list can miss attachments, so earlier ones come from its messages. */
+  if (
+    appConfig?.fileConfig?.lowDetailPdf === true &&
+    finalModelOptions.useResponsesApi == null &&
+    defaultsToHighDetailPdf(agent.model) &&
+    requestFileOwnerScope &&
+    authorizedRunFiles === undefined
+  ) {
+    const earlierMessages =
+      resendFiles && conversationId != null && parentMessageId !== Constants.NO_PARENT
+        ? await db.getMessages?.({ conversationId, 'files.type': 'application/pdf' }, 'files')
+        : undefined;
+    const files = [
+      ...requestFiles,
+      ...(earlierMessages ?? []).flatMap((message) => message.files ?? []),
+    ];
+    const sentPdfs =
+      files.length === 0
+        ? []
+        : await db.getFiles(
+            {
+              file_id: { $in: files.map((file) => file.file_id) },
+              user: requestFileOwnerScope.userId,
+              type: 'application/pdf',
+              llmDeliveryPath: 'provider',
+            },
+            {},
+            { file_id: 1 },
+          );
+    if (sentPdfs.length > 0) {
+      finalModelOptions.useResponsesApi = true;
+    }
+  }
 
   const options: InitializeResultBase = await getOptions({
     runtime: {

@@ -5,6 +5,7 @@ import {
   fileConfig as baseFileConfig,
   fileConfigSchema,
   resolveEffectiveUseResponsesApi,
+  defaultsToHighDetailPdf,
   prefersResponsesApiByModel,
   isAnthropicTextDocumentType,
   getConfiguredMimeAccept,
@@ -2646,4 +2647,16 @@ describe('file deletion retry limit', () => {
   it.each([0, -1, 1.5, '5'])('rejects invalid retry limit %s', (deletionRetryLimit) => {
     expect(fileConfigSchema.safeParse({ deletionRetryLimit }).success).toBe(false);
   });
+});
+
+describe('defaultsToHighDetailPdf', () => {
+  it.each(['gpt-5.6-luna', 'gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-sol', 'gpt-6.3-astra'])(
+    'covers %s',
+    (model) => expect(defaultsToHighDetailPdf(model)).toBe(true),
+  );
+
+  it.each(['gpt-5.5', 'gpt-5.4-mini', 'claude-opus-5-6', 'gemini-3.8-flash', '', undefined])(
+    'leaves out %s',
+    (model) => expect(defaultsToHighDetailPdf(model)).toBe(false),
+  );
 });
