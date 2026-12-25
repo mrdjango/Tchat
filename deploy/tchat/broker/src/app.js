@@ -94,6 +94,7 @@ export const createApp = ({ config, cache, fetchImpl = fetch, logger = console }
       headers: forwardedHeaders(request.headers, token),
       body: bodyBytes ?? undefined,
       redirect: 'manual',
+      signal: request.signal,
     });
   };
 
@@ -169,7 +170,9 @@ export const createApp = ({ config, cache, fetchImpl = fetch, logger = console }
         }
         return jsonResponse(error.status, error.body());
       }
-      logger.error(`tchat-broker: unhandled ${error?.stack ?? error}`);
+      if (!request.signal.aborted) {
+        logger.error(`tchat-broker: unhandled ${error?.stack ?? error}`);
+      }
       return jsonResponse(503, upstreamUnavailable('unexpected broker failure').body());
     }
   };
