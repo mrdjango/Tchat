@@ -55,6 +55,34 @@ function createValidPdf(pages: number, incrementalRewrites = 0, tag = ''): Buffe
   return Buffer.from(pdf, 'ascii');
 }
 
+/** Builds a PDF whose pages each draw `text`, plus a one-pixel picture on every page when `scanned`. */
+function createContentPdf(pages: number, text: string, scanned: boolean): Buffer {
+  const image = 'q 595 0 0 842 0 0 cm BI /W 1 /H 1 /CS /G /BPC 8 ID \x80 EI Q';
+  const stream = `BT /F1 2 Tf 50 790 Td (${text}) Tj ET ${scanned ? image : ''}`;
+  const kids = Array.from({ length: pages }, (_, i) => `${5 + i} 0 R`).join(' ');
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    `<< /Type /Pages /Kids [${kids}] /Count ${pages} >>`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    ...Array.from(
+      { length: pages },
+      () =>
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>',
+    ),
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets = objects.map((object, i) => {
+    const offset = pdf.length;
+    pdf += `${i + 1} 0 obj\n${object}\nendobj\n`;
+    return `${String(offset).padStart(10, '0')} 00000 n \n`;
+  });
+  const startXref = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.join('')}`;
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${startXref}\n%%EOF\n`;
+  return Buffer.from(pdf, 'latin1');
+}
+
 describe('PDF Validation with fileConfig.endpoints.*.fileSizeLimit', () => {
   /** Helper to create a PDF buffer with valid header */
   const createMockPdfBuffer = (sizeInMB: number): Buffer => {
@@ -128,6 +156,63 @@ describe('PDF Validation with fileConfig.endpoints.*.fileSizeLimit', () => {
       const result = await validatePdf(pdfBuffer, pdfBuffer.length, provider, configuredLimit);
 
       expect(result.isValid).toBe(true);
+    });
+  });
+
+  describe('validatePdf - OpenAI token estimate', () => {
+    const text = 'word '.repeat(80);
+
+    it('counts every scanned page as a picture and text pages as their text', async () => {
+      const scan = createContentPdf(129, text, true);
+      const book = createContentPdf(129, text, false);
+
+      const scanned = await validatePdf(
+        scan,
+        scan.length,
+        Providers.OPENAI,
+        undefined,
+        'gpt-6-astra',
+      );
+      const written = await validatePdf(
+        book,
+        book.length,
+        Providers.OPENAI,
+        undefined,
+        'gpt-6-astra',
+      );
+
+      expect(scanned.tokens).toBeGreaterThan(129 * 3000);
+      expect(scanned.tokens).toBeLessThan(129 * 3200);
+      expect(written.tokens).toBeGreaterThan(129 * 90);
+      expect(written.tokens).toBeLessThan(129 * 110);
+    });
+
+    it('takes every page as a scan when its pictures are too large to read', async () => {
+      const scan = createContentPdf(22, `${text} large`, true);
+      const parse = parser.parsePdfInProcess;
+      const spy = jest
+        .spyOn(parser, 'parsePdfInProcess')
+        .mockImplementation(async (input, limits, measure) =>
+          measure === 'tokens' ? null : parse(input, limits),
+        );
+
+      const result = await validatePdf(scan, scan.length, Providers.OPENAI);
+
+      expect(result.tokens).toBe(22 * 3300);
+      spy.mockRestore();
+    });
+
+    it('counts pages for a Claude model reached through an OpenAI-compatible endpoint', async () => {
+      const scan = createContentPdf(3, text, true);
+      await expect(
+        validatePdf(scan, scan.length, Providers.OPENAI, undefined, 'claude-opus-5-6'),
+      ).resolves.toEqual({ isValid: true, pageCount: 3 });
+    });
+
+    it('leaves the estimate out when the PDF cannot be parsed', async () => {
+      const broken = Buffer.from('%PDF-1.7\nnot a pdf for OpenAI either\n', 'latin1');
+      const result = await validatePdf(broken, broken.length, Providers.OPENAI);
+      expect(result).toEqual({ isValid: true });
     });
   });
 

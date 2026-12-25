@@ -23,8 +23,8 @@ import type { ServerRequest } from '~/types';
 import { getSafeErrorMetadata, mergeQuotedText, formatQuotesAsMarkdown } from '~/utils';
 import Tokenizer, { getExactCountWork } from '~/utils/tokenizer';
 import { cacheTokenCounts } from '~/utils/tokenCountCache';
+import { pdfPages, pdfTokens } from '~/files/validation';
 import { ATTACHMENT_ONLY_TEXT } from '~/files/context';
-import { pdfPages } from '~/files/validation';
 import { describeEvent } from './events/turn';
 
 export const omitTitleOptions: Set<string> = new Set([
@@ -143,7 +143,10 @@ const BINARY_DOCUMENT_BYTES_PER_TOKEN = 4;
 
 type ContentBlock = {
   [pdfPages]?: number;
+  [pdfTokens]?: number;
   type?: string;
+  file?: { file_data?: string };
+  file_data?: string;
   image_url?: string | { url?: string };
   source?: { type?: string; data?: string; media_type?: string; content?: unknown[] };
   source_type?: string;
@@ -388,6 +391,21 @@ function estimateBase64DocumentTokens(
   return countTokens != null ? countTokens(text) : Math.ceil(text.length / 4);
 }
 
+/** OpenAI's own file parts, `file` on Chat Completions and `input_file` on Responses, as a base64
+ *  document. */
+function inlineFileDocument(block: ContentBlock): ContentBlock | undefined {
+  const fileData = block.file?.file_data ?? block.file_data ?? '';
+  const header = /^data:([^;,]*)[^,]*,/.exec(fileData);
+  return header != null
+    ? {
+        type: 'file',
+        source_type: 'base64',
+        mime_type: header[1],
+        data: fileData.slice(header[0].length),
+      }
+    : undefined;
+}
+
 function estimateDocumentBlockTokens(
   block: ContentBlock,
   isClaude: boolean,
@@ -395,8 +413,16 @@ function estimateDocumentBlockTokens(
 ): number {
   const pdfPerPage = isClaude ? PDF_TOKENS_PER_PAGE_CLAUDE : PDF_TOKENS_PER_PAGE_OPENAI;
 
+  if (!isClaude && block[pdfTokens] != null) {
+    return block[pdfTokens];
+  }
   if (block[pdfPages] != null) {
     return block[pdfPages] * pdfPerPage;
+  }
+
+  const inline = inlineFileDocument(block);
+  if (inline != null) {
+    return estimateDocumentBlockTokens(inline, isClaude, countTokens);
   }
 
   if (typeof block.source_type === 'string') {
@@ -545,7 +571,7 @@ export function countFormattedMessageTokens(
           continue;
         }
 
-        if (type === 'document' || type === 'file') {
+        if (type === 'document' || type === 'file' || type === 'input_file') {
           numTokens += estimateDocumentBlockTokens(block, isClaude, countTokens);
           continue;
         }
@@ -715,13 +741,21 @@ function createMessageTokenCounter(
   const sdkEncoding = encoding as 'claude' | 'o200k_base';
   return function (message: BaseMessage): number {
     let count = getTokenCountForMessage(message, countTokens, sdkEncoding);
-    // The SDK recounts the encoded size with its media margin. Replace only that
-    // contribution for PDFs whose page count validation already measured.
+    // The SDK recounts the encoded size with its media margin, and a Chat Completions `file` at a
+    // flat 2000. Replace only that contribution for PDFs that validation already measured and for
+    // those files.
     if (Array.isArray(message.content)) {
-      for (const block of message.content) {
-        if (typeof block !== 'object' || block == null || !(pdfPages in block)) continue;
-        const estimated = estimateSdkDocumentTokens(block, sdkEncoding, countTokens);
-        const measured = estimateDocumentBlockTokens(block as ContentBlock, isClaude);
+      for (const part of message.content) {
+        if (typeof part !== 'object' || part == null) continue;
+        const block = part as ContentBlock;
+        if (!(pdfPages in block || pdfTokens in block || block.file?.file_data != null)) continue;
+        const counted = block.type === 'input_file' ? (inlineFileDocument(block) ?? block) : block;
+        const estimated = estimateSdkDocumentTokens(
+          counted as MessageContentComplex,
+          sdkEncoding,
+          countTokens,
+        );
+        const measured = estimateDocumentBlockTokens(block, isClaude, countTokens);
         count +=
           Math.ceil(measured * IMAGE_TOKEN_SAFETY_MARGIN) -
           Math.ceil(estimated * IMAGE_TOKEN_SAFETY_MARGIN);

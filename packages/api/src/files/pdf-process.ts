@@ -15,6 +15,7 @@ const MEMORY_CHECK_MS = 25;
 export function parsePdfInProcess(
   input: Buffer,
   { timeoutMs, maxMemoryMiB }: PdfPageCountLimits,
+  measure: 'pages' | 'tokens' = 'pages',
 ): Promise<number | null> {
   return limit(() =>
     runGuardedEncode(
@@ -27,7 +28,7 @@ export function parsePdfInProcess(
           );
           const child = spawn(
             process.execPath,
-            [`--max-old-space-size=${Math.floor(maxMemoryMiB / 2)}`, path],
+            [`--max-old-space-size=${Math.floor(maxMemoryMiB / 2)}`, path, measure],
             {
               stdio: ['pipe', 'pipe', 'ignore'],
               env: {},

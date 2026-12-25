@@ -19,6 +19,7 @@ import {
   prependFileContext,
   applyAttachmentOnlyText,
 } from './client';
+import { pdfPages, pdfTokens } from '~/files/validation';
 import { ATTACHMENT_ONLY_TEXT } from '~/files/context';
 import Tokenizer from '~/utils/tokenizer';
 
@@ -227,6 +228,75 @@ describe('countFormattedMessageTokens media blocks', () => {
 
     expect(added(block)).toBe(Math.ceil((block.data.length * 3) / 4 / 4));
     expect(added(block)).toBeGreaterThanOrEqual(bytes / 4);
+  });
+
+  describe('OpenAI file parts', () => {
+    const file_data = `data:application/pdf;base64,${'A'.repeat(750_000)}`;
+    const parts = [
+      { type: 'file', file: { filename: 'scan.pdf', file_data } },
+      { type: 'input_file', filename: 'scan.pdf', file_data },
+    ];
+
+    it.each(parts)('counts a $type PDF by its measured tokens', async (part) => {
+      const block = { ...part, [pdfTokens]: 430_000 };
+      const counter = await createCachedTokenCounter('o200k_base');
+      const runAdded =
+        counter(new HumanMessage({ content: [text, block] })) -
+        counter(new HumanMessage({ content: [text] }));
+
+      expect(added(block)).toBe(430_000);
+      expect(runAdded).toBe(Math.ceil(430_000 * 1.05));
+    });
+
+    it.each(parts)('counts an unmeasured $type PDF by its size', async (part) => {
+      const counter = await createCachedTokenCounter('o200k_base');
+      const runAdded =
+        counter(new HumanMessage({ content: [text, part] })) -
+        counter(new HumanMessage({ content: [text] }));
+
+      expect(added(part)).toBe(15_000);
+      expect(runAdded).toBe(Math.ceil(15_000 * 1.05));
+    });
+
+    it('counts a PDF sent to Claude by its pages', () => {
+      const block = { ...parts[0], [pdfPages]: 129 };
+      expect(added(block, 'claude')).toBeGreaterThanOrEqual(129 * 2000);
+    });
+  });
+
+  it('rejects an oversized OpenAI PDF before invoking the model', async () => {
+    const content = [
+      text,
+      {
+        type: 'file',
+        file: { filename: 'scan.pdf', file_data: 'data:application/pdf;base64,AAAA' },
+        [pdfTokens]: 430_000,
+      },
+    ];
+    const graph = new StandardGraph({
+      runId: 'oversized-openai-pdf',
+      agents: [
+        {
+          agentId: 'primary',
+          provider: Providers.OPENAI,
+          maxContextTokens: 237_500,
+          summarizationEnabled: false,
+        },
+      ],
+      tokenCounter: await createCachedTokenCounter('o200k_base'),
+      indexTokenCountMap: {
+        0: countFormattedMessageTokens({ role: 'user', content }, 'o200k_base'),
+      },
+    });
+    graph.overrideTestModel(['should not be called']);
+    await expect(
+      graph
+        .createAgentNode('primary')
+        .invoke(
+          { messages: [new HumanMessage({ content })] },
+          { configurable: { thread_id: graph.runId }, recursionLimit: 12 },
+        ),
+    ).rejects.toThrow('empty_messages');
   });
 
   it('rejects an oversized Google PDF before invoking the model', async () => {

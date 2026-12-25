@@ -25,6 +25,7 @@ import type { MissingAttachmentHandler } from './utils';
 import type { TurnCaller } from '~/agents/scope';
 import {
   pdfPages,
+  pdfTokens,
   countPdfPages,
   validatePdf,
   validateBedrockDocument,
@@ -861,12 +862,8 @@ export async function encodeAndFormatDocuments(
       const block = formatBlock(mimeType, content, file.filename);
       if (block) {
         pages ??= validation.pageCount ?? readerPages;
-        if (
-          pages &&
-          (block.type === 'document' || (block.type === 'file' && 'source_type' in block))
-        ) {
-          Object.assign(block, { [pdfPages]: pages });
-        }
+        if (pages && block.type !== 'media') Object.assign(block, { [pdfPages]: pages });
+        if (validation.tokens) Object.assign(block, { [pdfTokens]: validation.tokens });
         result.documents.push(block);
         result.files.push(metadata);
       }
