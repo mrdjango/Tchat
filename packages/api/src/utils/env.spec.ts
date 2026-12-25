@@ -2988,6 +2988,24 @@ describe('resolveHeaders agent placeholders', () => {
     expect(result['X-Agent-Id']).toBe('agent_HTbJ5rDW0kOOK1a5MPBSt');
   });
 
+  it.each([
+    ['ephemeral', { id: 'TensorGrid__gpt-6-luna___My Preset', model: 'gpt-6-luna' }, 'gpt-6-luna'],
+    ['persisted', { ...persistedAgent, model: 'org/model-1:free' }, 'org/model-1:free'],
+    ['id-less', { model: 'gpt-6-luna' }, 'gpt-6-luna'],
+    ['model-less', persistedAgent, ''],
+    ['placeholder-carrying', { model: '{{LIBRECHAT_USER_EMAIL}}' }, ''],
+    ['line-breaking', { model: 'gpt\r\nX-Injected: 1' }, ''],
+  ])('resolves the model of an %s agent', (_kind, agent, expected) => {
+    const result = resolveHeaders({
+      headers: { 'X-Chat-Model': '{{LIBRECHAT_AGENT_MODEL}}' },
+      user: { id: 'user-123', email: 'user@example.com' },
+      agent: createSafeAgent(agent),
+      stripUnresolved: true,
+    });
+
+    expect(result['X-Chat-Model']).toBe(expected);
+  });
+
   it('does not resolve an unknown agent field', () => {
     const result = resolveHeaders({
       headers: { 'X-Agent-Name': '{{LIBRECHAT_AGENT_NAME}}' },

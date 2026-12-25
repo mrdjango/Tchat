@@ -5934,8 +5934,16 @@ class AgentClient extends BaseClient {
         conversationId: this.conversationId,
         parentMessageId: this.parentMessageId,
       },
-      agent: createSafeAgent(this.options.agent),
+      agent: createSafeAgent(agent),
     });
+
+    /** Tchat's broker charges nothing for a title. Marked here and not by a config template,
+     *  so nothing a client sends can pass for one. */
+    for (const carrier of [clientOptions.configuration, clientOptions.clientOptions]) {
+      if (carrier?.defaultHeaders?.['X-Tchat-Message-Id']) {
+        carrier.defaultHeaders['X-Tchat-Title'] = '1';
+      }
+    }
 
     const { handleLLMEnd, collected: collectedUsage } = createUsageCollector(provider);
 

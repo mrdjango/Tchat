@@ -34,3 +34,16 @@ export const createFreeQuota = (limits) => {
     return true;
   };
 };
+
+/** The first message can hold a whole pasted document, so free titles are bounded in size
+ *  and number. A title past either bound is treated like any other call. */
+const TITLE_MAX_BYTES = 32 * 1024;
+const TITLES_PER_WINDOW = 30;
+
+/** Titles are free in every chat, whatever model writes them, and use no free message. */
+export const createFreeTitles = () => {
+  const take = createFreeQuota(new Map([['title', TITLES_PER_WINDOW]]));
+
+  return ({ subject, messageId, bytes }) =>
+    bytes <= TITLE_MAX_BYTES && take({ subject, model: 'title', messageId });
+};

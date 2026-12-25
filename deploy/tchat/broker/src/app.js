@@ -5,7 +5,7 @@ import { secretsMatch } from './signing.js';
 import { TINYFISH_PREFIX, createTinyfish } from './tinyfish.js';
 import { CATALOG_PREFIX, createCatalog } from './catalog.js';
 import { CREDIT_PATH, createCredit } from './credit.js';
-import { createFreeQuota } from './free.js';
+import { createFreeQuota, createFreeTitles } from './free.js';
 import { ACCOUNT_PATH, createAccount } from './account.js';
 
 /** Paths the chat app is allowed to reach. Everything else is refused here
@@ -99,6 +99,7 @@ export const createApp = ({ config, cache, fetchImpl = fetch, logger = console }
   const catalog = createCatalog({ config, cache, fetchImpl });
   const credit = createCredit({ config, cache, fetchImpl });
   const takeFree = createFreeQuota(config.freeModels);
+  const takeFreeTitle = createFreeTitles();
   const account = createAccount({ config, fetchImpl });
 
   const relay = async (request, url, token, bodyBytes, free) => {
@@ -164,11 +165,16 @@ export const createApp = ({ config, cache, fetchImpl = fetch, logger = console }
 
       let token = await resolveToken({ config, cache, fetchImpl, subject });
       const messageId = (request.headers.get('x-tchat-message-id') ?? '').trim();
-      // Decided once, so the 401 replay below does not use a second unit.
+      const model = modelOf(bodyBytes);
+      const isTitle = request.headers.get('x-tchat-title') === '1';
+      // Decided once, so the 401 replay below does not use a second unit. Summaries run on
+      // a fixed model, so a call uses a free message only if the chat runs on its model too.
       const free =
         config.freeModels.size > 0 &&
         messageId !== '' &&
-        takeFree({ subject, model: modelOf(bodyBytes), messageId });
+        ((isTitle && takeFreeTitle({ subject, messageId, bytes: bodyBytes?.length ?? 0 })) ||
+          (request.headers.get('x-tchat-chat-model') === model &&
+            takeFree({ subject, model, messageId })));
       let response = await relay(request, url, token, bodyBytes, free);
 
       if (response.status === 401) {

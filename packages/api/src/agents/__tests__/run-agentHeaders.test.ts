@@ -146,6 +146,40 @@ describe('createRun agent-id header resolution', () => {
     expect(headerOf(rootInput)).toBe('');
   });
 
+  describe('chat model', () => {
+    const onModel = (id: string, model: string, overrides?: Record<string, unknown>) =>
+      makeAgent({
+        id,
+        model,
+        model_parameters: {
+          model,
+          configuration: { defaultHeaders: { [AGENT_ID_HEADER]: '{{LIBRECHAT_AGENT_MODEL}}' } },
+        },
+        ...overrides,
+      });
+
+    it('gives each side-by-side agent the model it answers on', async () => {
+      const inputs = await captureAgentInputs([
+        onModel('openAI__gpt-4o___Chat', 'gpt-4o'),
+        onModel('openAI__gpt-4o-mini___Chat____1', 'gpt-4o-mini'),
+      ]);
+
+      expect(inputs.map(headerOf)).toEqual(['gpt-4o', 'gpt-4o-mini']);
+    });
+
+    it('gives a subagent the model of the chat it works for', async () => {
+      const [rootInput] = await captureAgentInputs([
+        onModel('agent_root', 'gpt-4o', {
+          subagents: { enabled: true, allowSelf: false, agent_ids: ['agent_child'] },
+          subagentAgentConfigs: [onModel('agent_child', 'gpt-4o-mini', { name: 'Child' })],
+        }),
+      ]);
+      const child = rootInput.subagentConfigs?.find((config) => config.type === 'agent_child');
+
+      expect(headerOf(child?.agentInputs)).toBe('gpt-4o');
+    });
+  });
+
   it('leaves headers without the placeholder untouched', async () => {
     const [rootInput] = await captureAgentInputs([
       makeAgent({

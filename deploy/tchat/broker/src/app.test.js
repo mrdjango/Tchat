@@ -428,12 +428,12 @@ test('signed headers carry a fresh timestamp and the sha256= prefix', () => {
 const freeBroker = (overrides) => {
   const { impl, calls } = makeFetch(overrides);
   const app = createApp({
-    config: { ...config, freeModels: new Map([['luna', 2]]) },
+    config: { ...config, freeModels: overrides?.freeModels ?? new Map([['luna', 2]]) },
     cache: createCache(),
     fetchImpl: impl,
     logger: silent,
   });
-  const send = async (messageId, model = 'luna', headers = {}) => {
+  const send = async (messageId, model = 'luna', headers = {}, text = '') => {
     await app(
       new Request('http://broker.internal/v1/chat/completions', {
         method: 'POST',
@@ -441,9 +441,10 @@ const freeBroker = (overrides) => {
           Authorization: `Bearer ${config.sharedKey}`,
           'X-Tchat-User-Email': 'chat-user@example.com',
           'X-Tchat-Message-Id': messageId,
+          'X-Tchat-Chat-Model': model,
           ...headers,
         },
-        body: JSON.stringify({ model, messages: [] }),
+        body: JSON.stringify({ model, messages: [{ role: 'user', content: text }] }),
       }),
     );
     return calls.at(-1).init.headers.get('x-tchat-free') === '1';
@@ -466,6 +467,61 @@ test('a call without a message id is paid, whatever the caller claims', async ()
   const { send } = freeBroker();
 
   assert.equal(await send('', 'luna', { 'X-Tchat-Free': '1' }), false);
+});
+
+test('titles are free in every chat and use no free message', async () => {
+  const { send } = freeBroker();
+  const titleOf = (messageId, chatModel, titleModel = 'luna') =>
+    send(messageId, titleModel, { 'X-Tchat-Chat-Model': chatModel, 'X-Tchat-Title': '1' });
+
+  // The title goes out with the answer, so it can reach the broker first.
+  for (const id of ['p1', 'p2', 'p3']) {
+    assert.equal(await titleOf(id, 'other'), true);
+    assert.equal(await send(id, 'other'), false, 'the answer of a paid chat stays paid');
+  }
+  assert.equal(await titleOf('p4', 'claude', 'haiku'), true, 'whatever model writes it');
+  for (const id of ['m1', 'm2']) {
+    assert.equal(await titleOf(id, 'luna'), true);
+    assert.equal(await send(id), true);
+  }
+  assert.equal(await send('m3'), false);
+});
+
+test('summaries of chats on another model are paid and use no free message', async () => {
+  const { send } = freeBroker();
+  for (const id of ['p1', 'p2', 'p3']) {
+    assert.equal(await send(id, 'luna', { 'X-Tchat-Chat-Model': 'other' }), false);
+  }
+
+  assert.equal(await send('m1'), true);
+  assert.equal(await send('m2'), true);
+});
+
+test('free titles are bounded in number and size', async () => {
+  const { send } = freeBroker();
+  const titleOf = (messageId, chatModel, text) =>
+    send(messageId, 'luna', { 'X-Tchat-Chat-Model': chatModel, 'X-Tchat-Title': '1' }, text);
+  const long = 'x'.repeat(33 * 1024);
+
+  assert.equal(await titleOf('long', 'other', long), false);
+  assert.equal(await titleOf('m1', 'luna', long), true, 'covered by its own free message');
+  for (let i = 0; i < 30; i += 1) {
+    assert.equal(await titleOf(`p${i}`, 'other'), true);
+  }
+  assert.equal(await titleOf('p30', 'other'), false);
+});
+
+test('titles are paid while the offer is off', async () => {
+  const { send } = freeBroker({ freeModels: new Map() });
+
+  assert.equal(await send('m1', 'luna', { 'X-Tchat-Title': '1' }), false);
+});
+
+test('no chat-model header can make a paid call free', async () => {
+  const { send } = freeBroker();
+
+  assert.equal(await send('m1', 'other', { 'X-Tchat-Chat-Model': 'luna' }), false);
+  assert.equal(await send('m1', 'luna', { 'X-Tchat-Chat-Model': '' }), false);
 });
 
 test('replaying one message id cannot buy unlimited free calls', async () => {
