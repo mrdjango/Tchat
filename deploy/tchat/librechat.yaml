@@ -115,6 +115,10 @@ fileConfig:
   # text, what nginx lets through, would use most of it. The first value is the hard
   # limit; the endpoint ones make the browser say so before it uploads.
   serverFileSizeLimit: 20
+  # Also in MB, of the text inside the files, per user and month: roughly 7 to 10 books,
+  # or $0.25-0.38 of that key; tables full of numbers cost more, at most about $1.50.
+  # Counted when a file is embedded; deleting it gives nothing back.
+  embeddingMonthlyLimit: 10
   endpoints:
     default:
       fileSizeLimit: 20

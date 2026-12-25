@@ -143,6 +143,8 @@ export type FileConfigInput = {
   };
   pptxMetafile?: PptxMetafileConfig;
   serverFileSizeLimit?: number;
+  /** MB of extracted text one user may embed for file search per calendar month (UTC). */
+  embeddingMonthlyLimit?: number;
   avatarSizeLimit?: number;
   fileContextSizeLimit?: number;
   fileContextCharLimit?: number;

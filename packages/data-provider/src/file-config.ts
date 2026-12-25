@@ -825,6 +825,8 @@ export const fileConfigSchema = z.object({
   pptxMetafile: pptxMetafileConfigSchema.optional(),
   pdfPageCount: pdfPageCountSchema.optional(),
   serverFileSizeLimit: z.number().min(0).optional(),
+  /** MB of extracted text one user may embed for file search per calendar month (UTC). */
+  embeddingMonthlyLimit: z.number().min(0).optional(),
   avatarSizeLimit: z.number().min(0).optional(),
   fileTokenLimit: z.number().min(0).optional(),
   fileContextSizeLimit: z.number().min(0).optional(),

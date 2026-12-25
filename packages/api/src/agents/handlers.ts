@@ -181,6 +181,7 @@ import {
   stripIntentLabelsFromToolDefinitions,
   INTENT_ARG,
 } from './intent';
+import { getProvisionedCodeFileNotice, getUnsearchedFileNotice } from '~/files/provision/callback';
 import { editConflictExcerptText, formatEditConflict, parseEditConflict } from '~/code/edits';
 import { skillEditTitle, withSkillRevision, storeSkillSuggestion } from '~/skills/revisions';
 import { runWithDetachedTelemetry, withDetachedTelemetry } from '~/protection/detached';
@@ -188,7 +189,6 @@ import { buildSkillPrimeMessage, isSkillFilePath, SKILL_FILE_PREFIX } from './sk
 import { CODE_FILE_CONTEXT_ROOTS, getCodeFileLocation } from '~/files/code/priming';
 import { resolveCallerCapabilityProjectionSnapshot } from './callerCapabilities';
 import { SteerToolInterrupt, interruptedToolResult } from './steering/tools';
-import { getProvisionedCodeFileNotice } from '~/files/provision/callback';
 import { BACKGROUND_TOOL_INVOCATION_CONFIG_KEY } from './invocation';
 import { bindCalculatorLoader } from '~/protection/calculator';
 import { mergeCodeFilesIntoContext } from './codeFilesSession';
@@ -6181,44 +6181,42 @@ export function createToolExecuteHandler(handlerOptions: ToolExecuteOptions): Ev
               ? await provisionFiles(toolNames, agentId, runSignal, executionContext)
               : undefined;
             const codeProvisionNotice = getProvisionedCodeFileNotice(provisionedCodeFiles);
+            const provisionNoticeFor = (tc: ToolCallRequest): string | undefined => {
+              if (runSignal?.aborted === true) {
+                return undefined;
+              }
+              const searchNotice = getUnsearchedFileNotice(provisionedCodeFiles, tc.name);
+              return isCodeFileToolName(tc.name) && codeProvisionNotice
+                ? [codeProvisionNotice, searchNotice].filter(Boolean).join('\n\n')
+                : searchNotice;
+            };
             const withCodeProvisionNotice = (
               tc: ToolCallRequest,
               result: ToolExecuteResult,
             ): ToolExecuteResult => {
-              if (
-                !codeProvisionNotice ||
-                !isCodeFileToolName(tc.name) ||
-                runSignal?.aborted === true
-              ) {
+              const notice = provisionNoticeFor(tc);
+              if (!notice) {
                 return result;
               }
-              return appendCodeProvisionNotice(result, codeProvisionNotice);
+              return appendCodeProvisionNotice(result, notice);
             };
             const withCodeProvisionNoticeText = (tc: ToolCallRequest, text: string): string => {
-              if (
-                !codeProvisionNotice ||
-                !isCodeFileToolName(tc.name) ||
-                runSignal?.aborted === true
-              ) {
+              const notice = provisionNoticeFor(tc);
+              if (!notice) {
                 return text;
               }
-              return text ? `${text}\n\n${codeProvisionNotice}` : codeProvisionNotice;
+              return text ? `${text}\n\n${notice}` : notice;
             };
             const withCodeProvisionNoticeContent = <T>(tc: ToolCallRequest, content: T): T => {
-              if (
-                !codeProvisionNotice ||
-                !isCodeFileToolName(tc.name) ||
-                runSignal?.aborted === true
-              ) {
+              const notice = provisionNoticeFor(tc);
+              if (!notice) {
                 return content;
               }
               if (typeof content === 'string') {
-                return (
-                  content ? `${content}\n\n${codeProvisionNotice}` : codeProvisionNotice
-                ) as T;
+                return (content ? `${content}\n\n${notice}` : notice) as T;
               }
               if (Array.isArray(content)) {
-                return [...content, { type: 'text', text: codeProvisionNotice }] as T;
+                return [...content, { type: 'text', text: notice }] as T;
               }
               return content;
             };

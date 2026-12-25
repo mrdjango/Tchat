@@ -124,6 +124,14 @@ Limits: files over 20 MB are refused everywhere in Tchat, so that one upload can
 use most of the key. A scanned PDF with no text layer uploads without an error but
 finds nothing, and figures and formulas are not read.
 
+`fileConfig.embeddingMonthlyLimit` in `librechat.yaml` allows each user 10 MB of
+extracted text per calendar month (UTC). That stops one user from draining the key,
+not everyone together, so the key still has to be topped up. Search queries also use
+the key and are not counted; they are tiny. The amounts used are in the Mongo
+collection `embeddingusages`, one record per user and month (`<user id>:<YYYY-MM>`);
+delete a record to give that user a fresh month. An embedding that fails stays
+counted, so if the key ran dry, delete that month's records after topping it up.
+
 ## Files
 
 | Path | Purpose |

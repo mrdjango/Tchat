@@ -21,6 +21,7 @@ import { formatOversizedCodeFilesNote } from '../code/priming';
 import { planCodeUploadBatches } from '../code/batch';
 import { withFileProvisioning } from '../operations';
 import { planCodeFileUploads } from '../code/queued';
+import { EmbeddingBudgetError } from '../rag/errors';
 import { isCodeFileToolName } from '~/agents/tools';
 import { getProjectFileOwner } from '../rag/owner';
 import { canConsumeCodeFile } from '../consumers';
@@ -231,13 +232,28 @@ function getRetryAfterMs(reason: unknown): number {
 }
 
 const OVERSIZED_CODE_FILES_NOTE = Symbol('oversizedCodeFilesNote');
+const UNSEARCHED_FILES_NOTE = Symbol('unsearchedFilesNote');
 
-function attachProvisionedCodeFileNotice(files: CodeEnvFile[], note: string): void {
-  Object.defineProperty(files, OVERSIZED_CODE_FILES_NOTE, {
+const FILE_SEARCH_TOOL_NAMES: ReadonlySet<string> = new Set([
+  'file_search',
+  Constants.PROGRAMMATIC_TOOL_CALLING,
+  Constants.BASH_PROGRAMMATIC_TOOL_CALLING,
+]);
+
+function attachProvisionNotice(files: CodeEnvFile[], key: symbol, note: string): void {
+  Object.defineProperty(files, key, {
     value: note,
     enumerable: false,
     configurable: true,
   });
+}
+
+function readProvisionNotice(files: unknown, key: symbol): string | undefined {
+  if (!Array.isArray(files)) {
+    return undefined;
+  }
+  const note: unknown = Reflect.get(files, key);
+  return typeof note === 'string' && note.length > 0 ? note : undefined;
 }
 
 /**
@@ -245,11 +261,14 @@ function attachProvisionedCodeFileNotice(files: CodeEnvFile[], note: string): vo
  * files skipped because the Code API rejected them with HTTP 413).
  */
 export function getProvisionedCodeFileNotice(files: unknown): string | undefined {
-  if (!Array.isArray(files)) {
-    return undefined;
-  }
-  const note = (files as { [OVERSIZED_CODE_FILES_NOTE]?: unknown })[OVERSIZED_CODE_FILES_NOTE];
-  return typeof note === 'string' && note.length > 0 ? note : undefined;
+  return readProvisionNotice(files, OVERSIZED_CODE_FILES_NOTE);
+}
+
+/** Names the files a search tool ran without, because the user is over the embedding limit. */
+export function getUnsearchedFileNotice(files: unknown, toolName: string): string | undefined {
+  return FILE_SEARCH_TOOL_NAMES.has(toolName)
+    ? readProvisionNotice(files, UNSEARCHED_FILES_NOTE)
+    : undefined;
 }
 
 /**
@@ -372,10 +391,7 @@ export function createProvisionFilesCallback({
     /** Programmatic tool calling orchestrates nested tools whose names never reach
      *  this predicate, so a file_search reachable only through PTC would otherwise
      *  run before its attachments were embedded. Provision when PTC is invoked. */
-    const needsSearch =
-      toolNames.includes('file_search') ||
-      toolNames.includes(Constants.PROGRAMMATIC_TOOL_CALLING) ||
-      toolNames.includes(Constants.BASH_PROGRAMMATIC_TOOL_CALLING);
+    const needsSearch = toolNames.some((name) => FILE_SEARCH_TOOL_NAMES.has(name));
 
     if (!needsCode && !needsSearch) {
       return [];
@@ -458,6 +474,7 @@ export function createProvisionFilesCallback({
     const failedCodeFiles: TFile[] = [];
     const codeFailureReasons: unknown[] = [];
     const failedVectorFiles: TFile[] = [];
+    const overBudgetVectorFiles: TFile[] = [];
     const oversizedCodeFiles: TFile[] = needsCode ? [...(ctx.pendingOversizedCodeFiles ?? [])] : [];
     const recordOversized = (file: TFile): void => {
       if (!oversizedCodeFiles.some((existing) => existing.file_id === file.file_id)) {
@@ -711,16 +728,23 @@ export function createProvisionFilesCallback({
       );
       signal?.throwIfAborted();
       results.forEach((result, index) => {
-        if (result.status === 'rejected') {
-          logger.error('[provisionFiles] Vector DB provisioning failed', result.reason);
-          failedVectorFiles.push(queuedVectorFiles[index]);
+        if (result.status !== 'rejected') {
+          return;
         }
+        if (result.reason instanceof EmbeddingBudgetError) {
+          overBudgetVectorFiles.push(queuedVectorFiles[index]);
+          return;
+        }
+        logger.error('[provisionFiles] Vector DB provisioning failed', result.reason);
+        failedVectorFiles.push(queuedVectorFiles[index]);
       });
       /* Preserved for a later retry, and fatal for this turn like a code failure. An
        * earlier version let search proceed on the grounds that a missing embedding only
        * narrows results, but a search that silently omits the file the user asked about
-       * is a wrong answer, not a smaller one. */
-      provisionState.vectorDBFiles = failedVectorFiles;
+       * is a wrong answer, not a smaller one. A file over the user's monthly limit is
+       * different: a retry fails the same way until next month, which would end every
+       * turn that searches, so search runs without it and the model is told which it was. */
+      provisionState.vectorDBFiles = [...failedVectorFiles, ...overBudgetVectorFiles];
     }
 
     /* Provisioning failed outright, so the sandbox or vector store does not have the
@@ -742,9 +766,17 @@ export function createProvisionFilesCallback({
     if (needsCode && oversizedCodeFiles.length > 0) {
       const note = formatOversizedCodeFilesNote(oversizedCodeFiles);
       if (note) {
-        attachProvisionedCodeFileNotice(provisionedCodeFiles, note);
+        attachProvisionNotice(provisionedCodeFiles, OVERSIZED_CODE_FILES_NOTE, note);
       }
       ctx.pendingOversizedCodeFiles = undefined;
+    }
+    if (overBudgetVectorFiles.length > 0) {
+      const names = overBudgetVectorFiles.map((file) => `"${file.filename}"`).join(', ');
+      attachProvisionNotice(
+        provisionedCodeFiles,
+        UNSEARCHED_FILES_NOTE,
+        `Note: these attached files were NOT searched, because they hold more text than the user has left of this month's file search allowance: ${names}. Tell the user. The allowance resets on the first of next month.`,
+      );
     }
     return provisionedCodeFiles;
   };

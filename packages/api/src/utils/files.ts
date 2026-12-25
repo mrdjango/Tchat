@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { createReadStream } from 'fs';
 import { readFile, stat } from 'fs/promises';
 import { UnsupportedProviderAudioError, UnsupportedTextEncodingError } from '~/files/upload/errors';
+import { EmbeddingBudgetError } from '~/files/rag/errors';
 
 const USER_FACING_UPLOAD_ERRORS = [
   ['Invalid file format', 'Invalid file format'],
@@ -115,7 +116,8 @@ export function resolveUploadErrorMessage(
 ): string {
   if (
     error instanceof UnsupportedProviderAudioError ||
-    error instanceof UnsupportedTextEncodingError
+    error instanceof UnsupportedTextEncodingError ||
+    error instanceof EmbeddingBudgetError
   ) {
     return error.message;
   }

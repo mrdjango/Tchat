@@ -5,6 +5,7 @@ import {
   resolveUploadErrorMessage,
 } from './files';
 import { UnsupportedProviderAudioError, UnsupportedTextEncodingError } from '~/files/upload/errors';
+import { EmbeddingBudgetError } from '~/files/rag/errors';
 
 jest.mock('node:crypto', () => {
   const actualModule = jest.requireActual('node:crypto');
@@ -520,6 +521,11 @@ describe('resolveUploadErrorMessage', () => {
       ).toBe('com_error_files_unsupported_text_encoding');
     },
   );
+  it.each([false, true])('tells the user the monthly limit is reached (redaction=%s)', (redact) => {
+    expect(resolveUploadErrorMessage(new EmbeddingBudgetError(), undefined, redact)).toBe(
+      'com_error_files_search_monthly_limit',
+    );
+  });
   test('returns default message for null error', () => {
     expect(resolveUploadErrorMessage(null)).toBe('Error processing file');
   });

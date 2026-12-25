@@ -14,3 +14,14 @@ export class RagEmbeddingError extends Error {
     this.code = code;
   }
 }
+
+/** Raised before anything is sent, so callers may treat the file as never embedded. */
+export class EmbeddingBudgetError extends RagEmbeddingError {
+  readonly userErrorStatusCode = 429;
+
+  constructor() {
+    super('RAG_EMBEDDING_REFUSED');
+    this.name = 'EmbeddingBudgetError';
+    this.message = 'com_error_files_search_monthly_limit';
+  }
+}

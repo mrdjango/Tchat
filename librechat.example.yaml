@@ -2128,6 +2128,7 @@ endpoints:
 #       fileLimit: 2
 #       fileSizeLimit: 5
 #   serverFileSizeLimit: 100  # Global server file size limit in MB
+#   embeddingMonthlyLimit: 10  # MB of extracted text one user may embed for file search per calendar month (default: no limit)
 #   avatarSizeLimit: 2  # Limit for user avatar image size in MB
 #   imageGeneration: # Image Gen settings, either percentage or px
 #     percentage: 100

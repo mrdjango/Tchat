@@ -279,6 +279,7 @@
   "com_error_files_dupe": "فایل تکراری شناسایی شد.",
   "com_error_files_empty": "فایل خالی مجاز نیست.",
   "com_error_files_process": "موقع پردازش فایل مشکلی پیش اومد.",
+  "com_error_files_search_monthly_limit": "متن این فایل از سهمیه‌ی باقی‌مونده‌ی جستجوی فایل برای این ماه بیشتره. فایل کوچک‌تری امتحان کن یا تا اول ماه میلادی بعد صبر کن.",
   "com_error_files_upload": "موقع آپلود فایل خطایی رخ داد.",
   "com_error_files_upload_canceled": "آپلود فایل لغو شد.",
   "com_error_files_upload_too_large": "حجم فایل خیلی زیاده. لطفاً فایلی با حجم کمتر از {{0}} مگابایت انتخاب کن.",

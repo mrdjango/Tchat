@@ -14,6 +14,7 @@ import type { CodeExecutionContext } from '../execution';
 import type { ToolExecuteOptions } from '../handlers';
 import { createProvisionFilesCallback } from '~/files/provision/callback';
 import { createFileProvisionRecovery } from '~/files/operations';
+import { EmbeddingBudgetError } from '~/files/rag/errors';
 import { createToolExecuteHandler } from '../handlers';
 
 const identity: SubagentExecutionContext = {
@@ -390,6 +391,78 @@ describe('shared-file event execution identity', () => {
       status: 'success',
       content: 'search results',
     });
+  });
+
+  it('tells the model which files a search ran without over the monthly limit', async () => {
+    const file = {
+      file_id: 'book',
+      filename: 'book.txt',
+      filepath: '/uploads/book.txt',
+      type: 'text/plain',
+      user: 'user-1',
+      object: 'file',
+      bytes: 10,
+      embedded: false,
+      usage: 0,
+      context: FileContext.message_attachment,
+    } as TFile;
+    const provisionFiles = createProvisionFilesCallback({
+      req: { user: { id: 'user-1' } } as never,
+      fileStorage: {
+        recovery: createFileProvisionRecovery(),
+        acquireFileProvision: jest.fn(async () => true),
+        releaseFileProvision: jest.fn(async () => true),
+        commitFileProvision: jest.fn(async () => true),
+      },
+      agentToolContexts: new Map([
+        [
+          'worker',
+          {
+            provisionState: {
+              codeEnvFiles: [],
+              vectorDBFiles: [file],
+              aliveFileIds: new Set(),
+              agentScopedFileIds: new Set(),
+            },
+          },
+        ],
+      ]),
+      provisionToCodeEnv: jest.fn() as never,
+      provisionToVectorDB: jest.fn(async () => {
+        throw new EmbeddingBudgetError();
+      }) as never,
+      updateFile: jest.fn(async () => ({})),
+      updateCodeEnvRef: jest.fn(async () => ({})),
+      addEmbeddedEntity: jest.fn(async () => ({})),
+    });
+    const searchTool = (name: string) =>
+      tool(async () => 'found', {
+        name,
+        description: 'Search',
+        schema: z.object({ query: z.string() }),
+      });
+    const handler = createToolExecuteHandler({
+      loadTools: async () => ({
+        loadedTools: [searchTool('file_search'), searchTool('web_search')],
+      }),
+      provisionFiles,
+    });
+
+    const results = await new Promise<ToolExecuteResult[]>((resolve, reject) => {
+      void handler.handle('on_tool_execute', {
+        agentId: 'worker',
+        toolCalls: [
+          { id: 'f1', name: 'file_search', args: { query: 'test' } },
+          { id: 'w1', name: 'web_search', args: { query: 'test' } },
+        ],
+        resolve,
+        reject,
+      } as ToolExecuteBatchRequest);
+    });
+
+    expect(results[0]).toMatchObject({ toolCallId: 'f1', status: 'success' });
+    expect(results[0].content).toMatch(/^found\n\nNote: .*NOT searched.*"book\.txt"/);
+    expect(results[1]).toMatchObject({ toolCallId: 'w1', status: 'success', content: 'found' });
   });
 
   it('screens oversized-file provisioning notices through the tool output PII filter', async () => {
