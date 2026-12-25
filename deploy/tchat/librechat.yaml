@@ -142,6 +142,8 @@ endpoints:
         X-Tchat-User-Id: '{{LIBRECHAT_USER_ID}}'
         X-Tchat-User-Email: '{{LIBRECHAT_USER_EMAIL}}'
         X-Tchat-User-Openid: '{{LIBRECHAT_USER_OPENIDID}}'
+        # One id per answer, so the broker counts messages, not model calls.
+        X-Tchat-Message-Id: '{{LIBRECHAT_BODY_MESSAGEID}}'
       # Shows the composer's reasoning-effort picker for every model here. A
       # custom endpoint gets no picker by default. The OpenAI parameter set
       # alone gates it by model name, which covers GPT but not DeepSeek, Qwen
@@ -344,6 +346,8 @@ endpoints:
         X-Tchat-User-Id: '{{LIBRECHAT_USER_ID}}'
         X-Tchat-User-Email: '{{LIBRECHAT_USER_EMAIL}}'
         X-Tchat-User-Openid: '{{LIBRECHAT_USER_OPENIDID}}'
+        # One id per answer, so the broker counts messages, not model calls.
+        X-Tchat-Message-Id: '{{LIBRECHAT_BODY_MESSAGEID}}'
       models:
         # The Anthropic provider has no /models convention to auto-fetch, so
         # these are listed explicitly and must exist in the Gateway catalog.
