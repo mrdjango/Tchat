@@ -87,10 +87,6 @@ these aggressively; expect a hard refresh to be needed.
 
 ## Still open
 
-- **RAG / file search.** `tchat-vectordb` and `tchat-rag` are defined behind
-  the `rag` Compose profile and are not started. They need an embeddings
-  credential, and Tchat's premise is that inference only leaves through the
-  broker, so enable them once the Gateway catalog exposes an embeddings model.
 - **Sidebar link.** Nothing in the TensorGrid frontend links to Tchat yet, and
   you mentioned `chat.tensorgrid.ai` while this deploys `chat.tensorgrid.space`.
   Worth settling before the link is added.

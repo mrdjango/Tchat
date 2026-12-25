@@ -194,23 +194,15 @@ services:
       - internal
       - tchat_edge
 
-  # Document RAG. Off by default: its embeddings would need a provider
-  # credential, and Tchat's whole point is that inference only leaves through
-  # the broker. Enable with `--profile rag` once the Gateway catalog exposes an
-  # embeddings model and EMBEDDINGS_* is set in Doppler.
-  #
-  # These two variables carry defaults rather than `:?` because Compose
-  # interpolates profile-gated services too — a required-value marker here
-  # would block the whole stack from rendering. Set real values in the Komodo
-  # stack environment before enabling the profile.
+  # File search: an uploaded file is split, embedded once and stored here, and the
+  # model reads only the passages that match a question instead of the whole file.
   tchat-vectordb:
-    profiles: ["rag"]
     image: docker.io/pgvector/pgvector:0.8.0-pg15-trixie
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${TCHAT_VECTOR_DB:-tchat_vectors}
       POSTGRES_USER: ${TCHAT_VECTOR_USER:-tchat}
-      POSTGRES_PASSWORD: ${TCHAT_VECTOR_PASSWORD:-}
+      POSTGRES_PASSWORD: ${TCHAT_VECTOR_PASSWORD:?set in the Komodo stack environment}
     volumes:
       - tchat_vector_data:/var/lib/postgresql/data
     healthcheck:
@@ -222,20 +214,41 @@ services:
       - internal
 
   tchat-rag:
-    profiles: ["rag"]
-    image: registry.librechat.ai/danny-avila/librechat-rag-api-dev-lite:latest
+    image: registry.librechat.ai/librechat-ai/librechat-rag-api-dev-lite:v0.10.0
     restart: unless-stopped
+    # The host also runs TensorGrid, and a user picks the file parsed here.
+    mem_limit: 1g
     environment:
       DB_HOST: tchat-vectordb
       POSTGRES_DB: ${TCHAT_VECTOR_DB:-tchat_vectors}
       POSTGRES_USER: ${TCHAT_VECTOR_USER:-tchat}
-      POSTGRES_PASSWORD: ${TCHAT_VECTOR_PASSWORD:-}
+      POSTGRES_PASSWORD: ${TCHAT_VECTOR_PASSWORD:?set in the Komodo stack environment}
       RAG_PORT: "8000"
+      # Verifies the caller tchat-api signs into each request. Without it the
+      # service answers everyone, for every user's files, so it is required.
+      JWT_SECRET: ${TCHAT_JWT_SECRET:?must equal JWT_SECRET in Doppler}
+      EMBEDDINGS_PROVIDER: openai
+      # Changing the model means embedding every stored file again. See README.md.
+      EMBEDDINGS_MODEL: gemini-embedding-001
+      # Straight to the Gateway, not the broker: the broker bills the signed-in
+      # user and this service cannot name one, so it carries a key of its own.
+      RAG_OPENAI_BASEURL: ${MODELS_GATEWAY_INTERNAL_BASE_URL:-http://models-gateway:3000}/v1
+      RAG_OPENAI_API_KEY: ${TCHAT_RAG_GATEWAY_KEY:?set in the Komodo stack environment}
+      # Off, because the check sends OpenAI token ids, which only OpenAI's models
+      # understand. Passages are 1500 characters, below the model's limit.
+      RAG_CHECK_EMBEDDING_CTX_LENGTH: "false"
     depends_on:
       tchat-vectordb:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
     networks:
       - internal
+      - tensorgrid_edge
 
 volumes:
   tchat_mongo_data:
@@ -253,7 +266,8 @@ networks:
   # missing, TensorGrid has not been released with the Tchat routing yet.
   #
   # tchat_edge      — TensorGrid's edge nginx -> tchat-proxy (ingress).
-  # tensorgrid_edge — tchat-broker -> backend, models-gateway (egress).
+  # tensorgrid_edge — tchat-broker -> backend, models-gateway (egress);
+  #                   tchat-rag -> models-gateway (embeddings).
   tchat_edge:
     external: true
     name: tchat_edge

@@ -144,6 +144,9 @@ export default function ContextError({ json, message }: ErrorRendererProps): Rea
       <ErrorBody>
         <p>{localize('com_error_empty_messages')}</p>
         <p className="text-text-secondary">{nextSteps}</p>
+        <p className="text-text-secondary">
+          {localize('com_error_large_file_hint', { 0: localize('com_ui_upload_file_search') })}
+        </p>
         {detail && (
           <ErrorDetails label={localize('com_error_context_token_budget')}>
             {formatEmptyMessagesDetail(detail)}

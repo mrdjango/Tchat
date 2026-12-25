@@ -104,6 +104,26 @@ TinyFish; Fetch draws on the TinyFish wallet. One key serves every user, so the
 per-key rate limit (search: 30 requests/minute by default) is shared, and a
 busy minute surfaces as a failed search rather than a failed chat.
 
+## File search
+
+"Upload for File Search" splits a file into passages, embeds them once and keeps
+them in `tchat-vectordb` (pgvector). The file itself never goes to the model. Each
+message gets the 4 passages closest to it, and the model can look up more with the
+`file_search` tool, at most 10 per search. The ordinary attach button still sends
+the whole file.
+
+`tchat-rag` does the splitting and embedding. It calls the Models Gateway with a
+key of its own, so embeddings are billed to that key and not to the user. Cap it
+with the key's quota; when that runs out, file search stops for everyone.
+
+The model is `gemini-embedding-001` because of Persian. On 16 Persian questions
+about one article (2026-12-25) it put the right passage in the first 5 every time;
+`bge-m3` did 14 times and both OpenAI `text-embedding-3` models 9 times.
+
+Limits: files over 20 MB are refused everywhere in Tchat, so that one upload cannot
+use most of the key. A scanned PDF with no text layer uploads without an error but
+finds nothing, and figures and formulas are not read.
+
 ## Files
 
 | Path | Purpose |
