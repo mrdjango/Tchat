@@ -996,6 +996,9 @@ describe('Error — token balance and context budget', () => {
     renderError({ type: ErrorTypes.EMPTY_MESSAGES, info }, providerMessage);
 
     expect(screen.getByText(catalog.com_error_empty_messages)).toBeInTheDocument();
+    expect(
+      screen.getByText(new RegExp(`Attach it again with "${catalog.com_ui_upload_file_search}"`)),
+    ).toBeInTheDocument();
     expect(screen.getByText(catalog.com_error_context_next_steps)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: catalog.com_error_context_token_budget }));
     expect(

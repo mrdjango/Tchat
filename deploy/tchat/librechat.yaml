@@ -105,6 +105,22 @@ mcpSettings:
   allowedAddresses:
     - 'tchat-broker:8081'
 
+# File search. Tchat refuses to delete an embedded file, or the account that owns
+# one, until both of these are set. The date only has to be before the first file
+# was ever embedded here; do not move it later.
+fileConfig:
+  retainedFileCleanup: true
+  vectorOwnershipTrackingStart: '2026-12-25T00:00:00Z'
+  # In MB. All file search embeddings draw on one capped Gateway key, and 100 MB of
+  # text, what nginx lets through, would use most of it. The first value is the hard
+  # limit; the endpoint ones make the browser say so before it uploads.
+  serverFileSizeLimit: 20
+  endpoints:
+    default:
+      fileSizeLimit: 20
+    agents:
+      fileSizeLimit: 20
+
 registration:
   # OpenID is the only social provider Tchat will ever accept, and it points at
   # TensorGrid. Until the Django IdP exists this list is inert because

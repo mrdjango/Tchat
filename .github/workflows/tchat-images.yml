@@ -66,8 +66,9 @@ jobs:
           TCHAT_IMAGE_TAG: ${{ github.sha }}
           DOPPLER_TOKEN: dp.st.ci.placeholder
           MEILI_MASTER_KEY: ci-placeholder
-          TCHAT_VECTOR_USER: ci
           TCHAT_VECTOR_PASSWORD: ci
+          TCHAT_JWT_SECRET: ci
+          TCHAT_RAG_GATEWAY_KEY: ci
           ADMIN_PANEL_SESSION_SECRET: ci-placeholder
         run: docker compose -f compose.production.yml config --quiet
 
