@@ -18,9 +18,13 @@ export interface ValidationResult {
 
 // Copied with a document block when it is renamed, omitted from provider JSON.
 export const pdfPages: unique symbol = Symbol('pdfPages');
+/** What an OpenAI model is billed for the PDF in a block, copied and omitted like `pdfPages`. */
+export const pdfTokens: unique symbol = Symbol('pdfTokens');
 
 export interface PDFValidationResult {
   pageCount?: number;
+  /** Estimated input tokens, for models billed by page content rather than page count. */
+  tokens?: number;
   isValid: boolean;
   error?: string;
 }
@@ -63,7 +67,14 @@ export async function validatePdf(
   }
 
   if (isOpenAILikeProvider(provider)) {
-    return validateOpenAIPdf(fileSize, configuredFileSizeLimit);
+    const result = await validateOpenAIPdf(fileSize, configuredFileSizeLimit);
+    if (!result.isValid) {
+      return result;
+    }
+    // shortcut: every other model reached this way is estimated by OpenAI's rule, add its own when it matters.
+    return model?.toLowerCase().includes('claude')
+      ? { ...result, pageCount: (await countPdfPages(pdfBuffer, parser)) ?? undefined }
+      : { ...result, tokens: (await estimatePdfTokens(pdfBuffer, parser)) ?? undefined };
   }
 
   if (provider === Providers.GOOGLE || provider === Providers.VERTEXAI) {
@@ -108,13 +119,44 @@ function cachePdfPageCount(key: string, count: number | null): void {
  * shared encode limiter.
  * @returns The page count, or `null` if the PDF cannot be parsed.
  */
-export async function countPdfPages(
+export function countPdfPages(
+  pdfBuffer: Buffer,
+  parser?: PdfPageCountConfig,
+): Promise<number | null> {
+  return measurePdf('pages', parsePdfPageCount, pdfBuffer, parser);
+}
+
+/** What OpenAI bills for a scanned page: the picture and its text layer. */
+const OPENAI_TOKENS_PER_SCANNED_PAGE = 3300;
+
+/** Estimates what an OpenAI model is billed for a PDF, cached and limited like `countPdfPages`. */
+async function estimatePdfTokens(
+  pdfBuffer: Buffer,
+  parser?: PdfPageCountConfig,
+): Promise<number | null> {
+  const tokens = await measurePdf(
+    'tokens',
+    (buffer, limits) => parsePdfInProcess(buffer, limits, 'tokens'),
+    pdfBuffer,
+    parser,
+  );
+  if (tokens != null) {
+    return tokens;
+  }
+  // Decoding large pictures is what runs past the parser's limits, so take every page as a scan.
+  const pages = await countPdfPages(pdfBuffer, parser);
+  return pages != null ? pages * OPENAI_TOKENS_PER_SCANNED_PAGE : null;
+}
+
+async function measurePdf(
+  kind: 'pages' | 'tokens',
+  parse: (pdfBuffer: Buffer, limits: PdfPageCountLimits) => Promise<number | null>,
   pdfBuffer: Buffer,
   parser?: PdfPageCountConfig,
 ): Promise<number | null> {
   const limits = pdfPageCountSchema.parse(parser ?? {});
   const digest = createHash('sha256').update(pdfBuffer).digest('hex');
-  const key = `${limits.timeoutMs}:${limits.maxMemoryMiB}:${digest}`;
+  const key = `${kind}:${limits.timeoutMs}:${limits.maxMemoryMiB}:${digest}`;
   if (pdfPageCountCache.has(key)) {
     const cached = pdfPageCountCache.get(key) ?? null;
     pdfPageCountCache.delete(key);
@@ -129,7 +171,7 @@ export async function countPdfPages(
 
   const pending = (async () => {
     try {
-      const count = await parsePdfPageCount(pdfBuffer, limits);
+      const count = await parse(pdfBuffer, limits);
       cachePdfPageCount(key, count);
       return count;
     } finally {
