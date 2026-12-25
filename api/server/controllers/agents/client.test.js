@@ -5051,6 +5051,43 @@ describe('AgentClient - titleConvo', () => {
       expect(generateTitleCall.clientOptions.model).toBe('gpt-3.5-turbo');
     });
 
+    it.each([
+      ['TensorGrid', undefined, (options) => options.configuration],
+      ['TensorGrid-Claude', 'anthropic', (options) => options.clientOptions],
+    ])('marks a title sent through the Tchat broker on %s', async (name, provider, carrierOf) => {
+      const titleHeaders = async (headers) => {
+        mockRun.generateTitle.mockClear();
+        const req = {
+          user: { id: 'user-123' },
+          body: { model: 'chat-model', endpoint: name },
+          config: {
+            endpoints: {
+              custom: [{ name, provider, apiKey: 'key', baseURL: 'http://broker', headers }],
+            },
+          },
+        };
+        const agent = {
+          id: 'agent-1',
+          endpoint: name,
+          provider: name,
+          model: 'chat-model',
+          model_parameters: { model: 'chat-model' },
+        };
+        const titleClient = new AgentClient({ req, res: {}, agent, endpointTokenConfig: {} });
+        titleClient.run = mockRun;
+        titleClient.responseMessageId = 'response-123';
+        titleClient.contentParts = [];
+        titleClient.recordCollectedUsage = jest.fn().mockResolvedValue();
+        await titleClient.titleConvo({ text: 'Hello', abortController: new AbortController() });
+        return carrierOf(mockRun.generateTitle.mock.calls[0][0].clientOptions).defaultHeaders;
+      };
+
+      expect(
+        await titleHeaders({ 'X-Tchat-Message-Id': '{{LIBRECHAT_BODY_MESSAGEID}}' }),
+      ).toMatchObject({ 'X-Tchat-Message-Id': 'response-123', 'X-Tchat-Title': '1' });
+      expect(await titleHeaders({ 'X-Other': 'value' })).not.toHaveProperty('X-Tchat-Title');
+    });
+
     it('preserves Anthropic custom headers on title requests despite omitTitleOptions', async () => {
       const prevKey = process.env.ANTHROPIC_API_KEY;
       process.env.ANTHROPIC_API_KEY = 'sk-ant-test';

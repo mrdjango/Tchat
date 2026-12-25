@@ -154,6 +154,9 @@ endpoints:
         X-Tchat-User-Openid: '{{LIBRECHAT_USER_OPENIDID}}'
         # One id per answer, so the broker counts messages, not model calls.
         X-Tchat-Message-Id: '{{LIBRECHAT_BODY_MESSAGEID}}'
+        # The chat's own model, so a summary of a paid chat is not counted as a
+        # free message of the model that writes it.
+        X-Tchat-Chat-Model: '{{LIBRECHAT_AGENT_MODEL}}'
       # Shows the composer's reasoning-effort picker for every model here. A
       # custom endpoint gets no picker by default. The OpenAI parameter set
       # alone gates it by model name, which covers GPT but not DeepSeek, Qwen
@@ -200,8 +203,9 @@ endpoints:
           - 'Qwen/Qwen3.6-35B-A3B-FP8'
           - 'Qwen3.8-27B'
       titleConvo: true
-      # Titles bill the same as any other call, so they use one fixed model
-      # rather than whatever the conversation is running on. It must have an
+      # Titles are free while the broker's TCHAT_FREE_MODELS is on and bill like
+      # any other call otherwise, so they use one fixed model rather than
+      # whatever the conversation is running on. It must have an
       # enabled Gateway channel: every gpt-5.4-mini channel is disabled
       # (checked 2026-10-17), so no conversation got a title. gpt-6-luna is the
       # default chat model, so it is served whenever chat works at all.
@@ -358,6 +362,9 @@ endpoints:
         X-Tchat-User-Openid: '{{LIBRECHAT_USER_OPENIDID}}'
         # One id per answer, so the broker counts messages, not model calls.
         X-Tchat-Message-Id: '{{LIBRECHAT_BODY_MESSAGEID}}'
+        # The chat's own model, so a summary of a paid chat is not counted as a
+        # free message of the model that writes it.
+        X-Tchat-Chat-Model: '{{LIBRECHAT_AGENT_MODEL}}'
       models:
         # The Anthropic provider has no /models convention to auto-fetch, so
         # these are listed explicitly and must exist in the Gateway catalog.

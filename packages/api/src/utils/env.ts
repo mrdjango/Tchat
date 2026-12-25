@@ -169,7 +169,7 @@ export const ALLOWED_BODY_FIELDS = ['conversationId', 'parentMessageId', 'messag
  * List of allowed agent fields that can be used in header placeholders. Kept to
  * identifiers the agent owns rather than user-authored content.
  */
-const ALLOWED_AGENT_FIELDS = ['id'] as const;
+const ALLOWED_AGENT_FIELDS = ['id', 'model'] as const;
 
 type AllowedAgentField = (typeof ALLOWED_AGENT_FIELDS)[number];
 type SafeAgent = Pick<Agent, AllowedAgentField>;
@@ -350,13 +350,18 @@ function processBodyPlaceholders(value: string, body: RequestBody): string {
 /**
  * Replaces agent field placeholders within a string.
  * Recognized placeholders: `{{LIBRECHAT_AGENT_<FIELD>}}` where `<FIELD>` ∈ ALLOWED_AGENT_FIELDS.
- * Only persisted agents resolve; missing or ephemeral identities become an empty value.
+ * The id resolves for persisted agents only; missing or ephemeral identities become an empty
+ * value. The model resolves for every agent, so a plain chat can say which model it runs on.
  *
  * @param value - The string value to process
  * @param agent - The agent serving the request
  * @returns The processed string with placeholders replaced
  */
 export function processAgentPlaceholders(value: string, agent: Partial<Agent>): string {
+  // User and OpenID placeholders expand after this, so a model name must not carry one in.
+  const model = agent.model ?? '';
+  value = value.replaceAll('{{LIBRECHAT_AGENT_MODEL}}', /^[\w./:@-]+$/.test(model) ? model : '');
+
   if (!agent.id || isEphemeralAgentId(agent.id) || !/^agent_[A-Za-z0-9_-]+$/.test(agent.id)) {
     return value.replaceAll('{{LIBRECHAT_AGENT_ID}}', '');
   }
@@ -713,7 +718,7 @@ export function processMCPEnv(params: {
  * @param options.user - Optional user object for replacing user field placeholders (can be partial with just id)
  * @param options.body - Optional request body object for replacing body field placeholders
  * @param options.agent - Optional agent serving the request, for replacing agent field
- *   placeholders. Only persisted agents resolve; see `processAgentPlaceholders`.
+ *   placeholders. The id resolves for persisted agents only; see `processAgentPlaceholders`.
  * @param options.customUserVars - Optional custom user variables to replace placeholders
  * @param options.stripUnresolved - When true (final resolution passes only), replaces any
  *   remaining resolvable placeholders with an empty string so internal template syntax is

@@ -3283,7 +3283,11 @@ export async function createRun({
       user: createSafeUser(user),
       tenantId,
       body: requestBody,
-      agent: safePrimaryAgent,
+      // Side-by-side agents answer on their own model; a subagent works for the turn's.
+      // Not `isSubagent`: every agent is also built as one first, and headers resolve once.
+      agent: agents.includes(agent)
+        ? createSafeAgent({ ...safePrimaryAgent, model: agent.model })
+        : safePrimaryAgent,
     });
 
     const modelParameters = normalizeAgentModelParameters(agent.model_parameters);
