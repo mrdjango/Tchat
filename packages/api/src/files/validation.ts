@@ -148,7 +148,7 @@ async function estimatePdfTokens(
   if (tokens != null) {
     return tokens;
   }
-  // Decoding large pictures is what runs past the parser's limits, so take every page as a scan.
+  // Too heavy to measure within the parser's limits, so take every page as a scan.
   const pages = await countPdfPages(pdfBuffer, parser);
   return pages != null ? pages * OPENAI_TOKENS_PER_SCANNED_PAGE : null;
 }

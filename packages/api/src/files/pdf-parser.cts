@@ -2,9 +2,9 @@
  *  with the `tokens` argument what an OpenAI model is billed for it, or with `lowDetailTokens` what
  *  it is billed at low detail, 0 when too many pages are pictures without text for that. */
 const { readFileSync } = require('node:fs') as typeof import('node:fs');
-const { getDocument, OPS } = require('pdfjs-dist/legacy/build/pdf.mjs') as Pick<
+const { getDocument, VerbosityLevel } = require('pdfjs-dist/legacy/build/pdf.mjs') as Pick<
   typeof import('pdfjs-dist'),
-  'getDocument' | 'OPS'
+  'getDocument' | 'VerbosityLevel'
 >;
 
 export type PdfPageCount = number;
@@ -23,12 +23,13 @@ const MAX_PICTURE_ONLY_SHARE = 0.2;
 const BYTES_PER_TEXT_TOKEN = 4;
 /** shortcut: only this many evenly spread pages are read, raise it if mixed PDFs are misjudged. */
 const SAMPLED_PAGES = 20;
-const IMAGE_OPS = new Set<number>([
-  OPS.paintImageXObject,
-  OPS.paintInlineImageXObject,
-  OPS.paintImageMaskXObject,
-  OPS.paintImageXObjectRepeat,
-]);
+
+/** Decoding pictures took a 1.8 MB PDF past the memory limit. With `maxImageSize: 0` pdf.js skips
+ *  each one undecoded, and only this warning tells that the page holds it. */
+let hasPicture = false;
+console.warn = (message: unknown) => {
+  hasPicture ||= String(message).includes('Image exceeded maximum allowed size');
+};
 
 async function estimateTokens(
   pdf: import('pdfjs-dist').PDFDocumentProxy,
@@ -42,9 +43,9 @@ async function estimateTokens(
     const page = await pdf.getPage(1 + Math.floor((i * pdf.numPages) / sampled));
     const { items } = await page.getTextContent();
     const text = items.map((item) => ('str' in item ? item.str : '')).join(' ');
-    const { fnArray } = await page.getOperatorList();
     const textBytes = Buffer.byteLength(text.trim());
-    const hasPicture = fnArray.some((op) => IMAGE_OPS.has(op));
+    hasPicture = false;
+    await page.getOperatorList();
     tokens += textBytes / BYTES_PER_TEXT_TOKEN;
     tokens += hasPicture ? imageTokens : 0;
     pictureOnlyPages += hasPicture && textBytes < MIN_PAGE_TEXT_BYTES ? 1 : 0;
@@ -64,7 +65,8 @@ async function measure(): Promise<PdfPageCount> {
     disableFontFace: true,
     useSystemFonts: false,
     useWasm: false,
-    verbosity: 0,
+    maxImageSize: 0,
+    verbosity: VerbosityLevel.WARNINGS,
   });
   try {
     const pdf = await task.promise;
