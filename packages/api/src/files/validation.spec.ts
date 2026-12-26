@@ -1,3 +1,4 @@
+import { deflateSync } from 'node:zlib';
 import { logger } from '@librechat/data-schemas';
 import { Providers, StandardGraph } from '@librechat/agents';
 import { HumanMessage } from '@librechat/agents/langchain/messages';
@@ -61,8 +62,9 @@ function createContentPdf(
   text: string,
   scanned: boolean,
   pictureOnlyPages = 0,
+  picture = '/W 1 /H 1 /CS /G /BPC 8 ID \x80',
 ): Buffer {
-  const image = 'q 595 0 0 842 0 0 cm BI /W 1 /H 1 /CS /G /BPC 8 ID \x80 EI Q';
+  const image = `q 595 0 0 842 0 0 cm BI ${picture} EI Q`;
   const stream = `BT /F1 2 Tf 50 790 Td (${text}) Tj ET ${scanned ? image : ''}`;
   const kids = Array.from({ length: pages }, (_, i) => `${5 + i} 0 R`).join(' ');
   const objects = [
@@ -193,7 +195,7 @@ describe('PDF Validation with fileConfig.endpoints.*.fileSizeLimit', () => {
       expect(written.tokens).toBeLessThan(129 * 110);
     });
 
-    it('takes every page as a scan when its pictures are too large to read', async () => {
+    it('takes every page as a scan when it cannot be measured', async () => {
       const scan = createContentPdf(22, `${text} large`, true);
       const parse = parser.parsePdfInProcess;
       const spy = jest
@@ -232,6 +234,23 @@ describe('PDF Validation with fileConfig.endpoints.*.fileSizeLimit', () => {
       );
       expect(result.lowDetail).toBe(lowDetail);
       expect(Math.abs((result.tokens ?? 0) / 16 - perPage)).toBeLessThan(40);
+    });
+
+    it('measures a PDF whose pictures are too large to decode within its limits', async () => {
+      const pixels = deflateSync(Buffer.alloc(6000 * 6000 * 3)).toString('latin1');
+      const picture = `/W 6000 /H 6000 /CS /RGB /BPC 8 /F /Fl ID ${pixels}`;
+      const pdf = createContentPdf(16, text, true, 0, picture);
+      const result = await validatePdf(
+        pdf,
+        pdf.length,
+        Providers.OPENAI,
+        undefined,
+        'gpt-6-astra',
+        undefined,
+        true,
+      );
+      expect(result.lowDetail).toBe(true);
+      expect(Math.abs((result.tokens ?? 0) / 16 - 1100)).toBeLessThan(40);
     });
 
     it('leaves the estimate out when the PDF cannot be parsed', async () => {
